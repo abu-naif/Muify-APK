@@ -1,0 +1,296 @@
+package com.example.muify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class HomeState(
+    val data: ServerHome? = null,
+    val loading: Boolean = false,
+    val needsSignIn: Boolean = false,
+    val error: String? = null,
+    val gate: MuifyUser? = null,
+    val busy: Boolean = false,
+    val recommended: List<HomeTrack> = emptyList(),
+    val played: List<HomeTrack> = emptyList(),
+)
+
+class HomeViewModel : ViewModel() {
+    val repository = MuifyBackend.repository
+    // No stored session means the welcome screen is the first frame. Home waits for a cookie.
+    private val mutableState = MutableStateFlow(HomeState(needsSignIn = !repository.hasSession()))
+    val state = mutableState.asStateFlow()
+    private var requestInFlight = false
+    private var epoch = 0
+    private var recommendationEpoch = 0
+
+    init {
+        viewModelScope.launch {
+            val cachedRecommendations = withContext(Dispatchers.IO) {
+                runCatching { repository.cachedRecommendations() }.getOrDefault(emptyList())
+            }
+            if (cachedRecommendations.isNotEmpty()) {
+                mutableState.update { current ->
+                    if (current.needsSignIn || current.gate != null || current.recommended.isNotEmpty()) current
+                    else current.copy(recommended = cachedRecommendations)
+                }
+            }
+            repository.recommendationRefresh.collect {
+                val home = mutableState.value.data ?: return@collect
+                if (mutableState.value.needsSignIn || mutableState.value.gate != null) return@collect
+                requestRecommendations(home)
+            }
+        }
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { repository.cachedHome() }.getOrNull()
+            }
+            if (cached == null) return@launch
+            // A 401 may have already cleared the session. Do not put that home back.
+            val applied = mutableState.value.data == null && !mutableState.value.needsSignIn &&
+                mutableState.value.gate == null
+            if (!applied) return@launch
+            mutableState.update { current ->
+                if ((current.data == null) && !current.needsSignIn && (current.gate == null)) {
+                    current.copy(data = cached)
+                } else {
+                    current
+                }
+            }
+            if (mutableState.value.data === cached) maybeRequestRecommendations(cached)
+        }
+        if (!mutableState.value.needsSignIn) {
+            refresh()
+            refreshPlayed()
+        }
+    }
+
+    /** Newest unique plays from GET /api/history. Silent if the call fails. */
+    fun refreshPlayed() {
+        viewModelScope.launch {
+            val entries = try {
+                withContext(Dispatchers.IO) { repository.listeningHistory() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            val tracks = entries.map { it.track }
+                .distinctBy { it.id.ifBlank { it.videoId ?: it.title } }
+            mutableState.update { current ->
+                if (current.needsSignIn || current.gate != null) current else current.copy(played = tracks)
+            }
+        }
+    }
+
+    fun refresh() = load { repository.home() }
+
+    fun signedOut() {
+        epoch++
+        recommendationEpoch++
+        requestInFlight = false
+        repository.clearCachedRecommendations()
+        mutableState.value = HomeState(needsSignIn = true)
+    }
+
+    fun clearError() {
+        mutableState.update { it.copy(error = null) }
+    }
+
+    fun signIn(username: String, password: String, otp: String) = authenticate { ticket ->
+        enter(repository.signIn(username, password, otp), ticket)
+    }
+
+    fun signUp(
+        displayName: String, email: String, username: String, invitation: String, password: String
+    ) = authenticate { ticket ->
+        enter(repository.signUp(displayName, email, username, invitation, password), ticket)
+    }
+
+    fun refreshMembership() = authenticate { ticket -> enter(repository.subscriptionStatus(), ticket) }
+
+    fun watchMembership() = authenticate(showBusy = false) { ticket ->
+        enter(repository.subscriptionStatus(), ticket)
+    }
+
+    fun requestMembership() = authenticate { ticket -> enter(repository.requestSubscription(), ticket) }
+
+    fun toggleFavourite(id: String) = load {
+        repository.toggleFavourite(id)
+        repository.home()
+    }
+
+    private suspend fun enter(user: MuifyUser, ticket: Int) {
+        if (ticket != epoch) return
+        if (!user.isPremium()) {
+            mutableState.value = HomeState(gate = user)
+            return
+        }
+        val data = repository.home()
+        if (ticket != epoch) return
+        mutableState.value = HomeState(data = data, played = mutableState.value.played)
+        maybeRequestRecommendations(data)
+        refreshPlayed()
+    }
+
+    private fun authenticate(showBusy: Boolean = true, action: suspend (Int) -> Unit) {
+        if (requestInFlight) return
+        requestInFlight = true
+        val ticket = epoch
+        mutableState.update { it.copy(busy = showBusy || it.busy, error = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { action(ticket) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (ticket != epoch) return@launch
+                if (e is HomeApiException && e.status == 403) {
+                    val user = runCatching {
+                        withContext(Dispatchers.IO) { repository.subscriptionStatus() }
+                    }.getOrNull()
+                    if (ticket != epoch) return@launch
+                    if (user != null && !user.isPremium()) {
+                        mutableState.value = HomeState(gate = user)
+                        return@launch
+                    }
+                }
+                val signedOut = e is HomeApiException && e.status == 401
+                if (signedOut) recommendationEpoch++
+                mutableState.update { previous ->
+                    val keepGate = previous.gate != null && !signedOut
+                    previous.copy(
+                        busy = false,
+                        needsSignIn = !keepGate,
+                        gate = if (signedOut) null else previous.gate,
+                        data = if (signedOut) null else previous.data,
+                        error = if (e is HomeApiException) e.message else null
+                    )
+                }
+            } finally {
+                if (ticket == epoch) requestInFlight = false
+            }
+        }
+    }
+
+    private fun load(action: suspend () -> ServerHome) {
+        if (requestInFlight) return
+        requestInFlight = true
+        val ticket = epoch
+        // Keep a cached home on screen. Only mark loading when there is nothing to show.
+        mutableState.update { current ->
+            current.copy(loading = current.data == null && current.gate == null, error = null, busy = false)
+        }
+
+        viewModelScope.launch {
+            try {
+                val data = withContext(Dispatchers.IO) { action() }
+                if (ticket != epoch) return@launch
+                mutableState.update { previous ->
+                    HomeState(data = data, recommended = previous.recommended, played = previous.played)
+                }
+                maybeRequestRecommendations(data)
+                refreshPlayed()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (ticket != epoch) return@launch
+                val unauthenticated = e is HomeApiException && e.status == 401
+                if (unauthenticated) recommendationEpoch++
+                val denied = e is HomeApiException && e.status == 403
+                if (denied) {
+                    val user = runCatching {
+                        withContext(Dispatchers.IO) { repository.subscriptionStatus() }
+                    }.getOrNull()
+                    if (ticket != epoch) return@launch
+                    if (user != null && !user.isPremium()) {
+                        mutableState.value = HomeState(gate = user)
+                        return@launch
+                    }
+                }
+                mutableState.update { previous ->
+                    previous.copy(
+                        loading = false,
+                        busy = false,
+                        data = if (unauthenticated) null else previous.data,
+                        gate = if (unauthenticated) null else previous.gate,
+                        needsSignIn = unauthenticated || previous.needsSignIn,
+                        error = when {
+                            e !is HomeApiException -> null
+                            unauthenticated && previous.data == null && !previous.needsSignIn -> null
+                            else -> e.message
+                        }
+                    )
+                }
+            } finally {
+                if (ticket == epoch) requestInFlight = false
+            }
+        }
+    }
+
+    private fun maybeRequestRecommendations(home: ServerHome) {
+        val cached = runCatching { repository.cachedRecommendations() }.getOrDefault(emptyList())
+        if (cached.isNotEmpty()) {
+            mutableState.update { current ->
+                if (current.recommended.isNotEmpty() || current.needsSignIn || current.gate != null) current
+                else current.copy(recommended = cached)
+            }
+        }
+        if (cached.isNotEmpty() && repository.recommendationPlays() < 3) return
+        requestRecommendations(home)
+    }
+
+    private fun requestRecommendations(home: ServerHome) {
+        val generation = ++recommendationEpoch
+        val seed = home.recent.firstOrNull() ?: home.hero?.tracks?.firstOrNull()
+        val trackId = seed?.id.orEmpty()
+        val videoId = seed?.videoId.orEmpty()
+        if (seed == null || (trackId.isBlank() && videoId.length != 11)) return
+        val loved = (home.tracks + home.recent).mapNotNull { track ->
+            track.id.takeIf { track.favourite && it.isNotBlank() }
+        }.toSet()
+        viewModelScope.launch {
+            val songs = try {
+                withContext(Dispatchers.IO) {
+                    repository.recommendations(trackId, videoId, home.recent.mapNotNull { it.videoId }, 20)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (generation != recommendationEpoch || songs == null) return@launch
+            val rows = songs.map { it.asHomeTrack(loved) }
+                .distinctBy { track -> track.videoId?.takeIf { it.length == 11 } ?: track.id }
+                .take(20)
+            if (rows.isNotEmpty()) repository.writeCachedRecommendations(rows)
+            mutableState.update { current ->
+                if (generation != recommendationEpoch || current.needsSignIn || current.gate != null || current.data == null) {
+                    current
+                } else {
+                    current.copy(recommended = rows)
+                }
+            }
+        }
+    }
+}
+
+private fun RecommendedSong.asHomeTrack(loved: Set<String>): HomeTrack {
+    val libraryId = trackId?.takeIf { it.isNotBlank() && status == "ready" }.orEmpty()
+    return HomeTrack(
+        id = libraryId,
+        title = title.ifBlank { "Untitled" },
+        artist = artist,
+        artworkUrl = artworkUrl,
+        favourite = libraryId.isNotBlank() && libraryId in loved,
+        duration = durationMs,
+        videoId = videoId,
+        status = if (libraryId.isNotBlank()) "ready" else status.ifBlank { "external" },
+        album = album
+    )
+}

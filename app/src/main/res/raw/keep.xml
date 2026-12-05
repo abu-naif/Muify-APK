@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@layout/splash_screen_view,@layout/media3_notification_*,@drawable/media_session_service_notification_ic_music_note,@drawable/compat_splash_screen,@drawable/icon_background" />

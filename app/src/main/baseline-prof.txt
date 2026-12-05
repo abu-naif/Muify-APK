@@ -1,0 +1,3 @@
+# Startup rules are omitted on purpose. Wildcard rules here were compiled into
+# assets/dexopt/baseline.prof and ART applied them before MainActivity, which
+# killed the minified benchmark process on launch. Library profiles still merge.

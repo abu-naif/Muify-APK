@@ -1,0 +1,394 @@
+package com.example.muify
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class PlaybackProgress(
+    val trackId: String? = null,
+    val position: Long = 0,
+    val duration: Long = 0,
+    val buffered: Long = 0
+)
+
+data class PlaybackState(
+    val queue: List<HomeTrack> = emptyList(),
+    val index: Int = 0,
+    val upNextIndices: List<Int> = emptyList(),
+    val playing: Boolean = false,
+    val buffering: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeat: Int = Player.REPEAT_MODE_OFF,
+    val error: String? = null,
+    val savingId: String? = null,
+    val savedIds: Set<String> = emptySet(),
+    val message: String? = null,
+    val favouriteBusy: Boolean = false
+) {
+    val track: HomeTrack? get() = queue.getOrNull(index)
+}
+
+@UnstableApi
+class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
+    private val mutableState = MutableStateFlow(PlaybackState())
+    val state = mutableState.asStateFlow()
+    private val mutableProgress = MutableStateFlow(PlaybackProgress())
+    val progress = mutableProgress.asStateFlow()
+    val imageLoader = MuifyBackend.repository.imageLoader(application)
+    private var controller: MediaController? = null
+    private var progressJob: Job? = null
+    private val favourites = mutableMapOf<String, Boolean>()
+    private var pendingQueue: Pair<List<HomeTrack>, Int>? = null
+    private var pendingSelection: String? = null
+    private var connection: ListenableFuture<MediaController>? = null
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish(rebuildQueue = events.contains(Player.EVENT_TIMELINE_CHANGED) ||
+                events.contains(Player.EVENT_MEDIA_METADATA_CHANGED) ||
+                events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
+            publishProgress()
+            updateProgress()
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            mutableProgress.subscriptionCount.collect { updateProgress() }
+        }
+        if (PlaybackService.hasSession || PlaybackStore.exists(application)) connect()
+    }
+
+    private var pendingClear = false
+
+    private fun connect() {
+        if (connection != null) return
+        val application = getApplication<Application>()
+        val future = MediaController.Builder(application,
+            SessionToken(application, ComponentName(application, PlaybackService::class.java))).buildAsync()
+        connection = future
+        future.addListener({
+            if (connection !== future) return@addListener
+            try {
+                controller = future.get().also { it.addListener(listener) }
+                if (pendingClear) {
+                    pendingQueue = null
+                    stopAndForget(controller)
+                } else {
+                    pendingQueue?.let { (tracks, index) -> play(tracks, index) }
+                    pendingQueue = null
+                }
+                publish(rebuildQueue = true)
+                publishProgress()
+                refreshSaved()
+            } catch (_: Exception) {
+                connection = null
+                pendingQueue = null
+                MediaController.releaseFuture(future)
+                mutableState.value = mutableState.value.copy(error = "Could not connect to the audio player.")
+            }
+        }, ContextCompat.getMainExecutor(application))
+    }
+
+    fun clearPlayback() {
+        pendingClear = true
+        pendingQueue = null
+        PlaybackStore.clear(getApplication())
+        val player = controller
+        if (player == null) {
+            if (PlaybackService.hasSession) connect()
+            mutableState.value = PlaybackState()
+            mutableProgress.value = PlaybackProgress()
+            return
+        }
+        stopAndForget(player)
+    }
+
+    private fun stopAndForget(player: MediaController?) {
+        pendingClear = false
+        player?.pause()
+        player?.clearMediaItems()
+        mutableState.value = PlaybackState()
+        mutableProgress.value = PlaybackProgress()
+    }
+
+    fun play(tracks: List<HomeTrack>, index: Int = 0) {
+        pendingClear = false
+        if (tracks.isEmpty() || index !in tracks.indices) return
+        val items = tracks.map { it.toPlaybackItem() }
+        pendingSelection = items[index].mediaId
+        // Show the chosen song on the bar before the session finishes swapping.
+        mutableState.value = mutableState.value.copy(
+            queue = tracks, index = index, playing = false, buffering = true,
+            error = null, message = null, upNextIndices = emptyList()
+        )
+        val player = controller
+        if (player == null) {
+            pendingQueue = tracks to index
+            connect()
+            return
+        }
+        // Replacing an active item without stopping can leave the session idle and silent.
+        player.stop()
+        player.setMediaItems(items, index, 0)
+        player.prepare()
+        player.play()
+        publishProgress()
+        refreshSaved()
+    }
+
+    fun toggle() {
+        controller?.let {
+            if (it.playerError == null && it.playWhenReady && it.playbackState != Player.STATE_ENDED) it.pause() else {
+                if (it.playerError != null || it.playbackState == Player.STATE_IDLE) it.prepare()
+                if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition()
+                it.play()
+            }
+        }
+    }
+
+    fun seek(position: Long) { controller?.seekTo(position.coerceIn(0, mutableProgress.value.duration)) }
+    fun previous() { controller?.seekToPrevious() }
+    fun next() { controller?.seekToNextMediaItem() }
+    fun jumpTo(index: Int) {
+        controller?.let {
+            if (index in 0 until it.mediaItemCount) {
+                it.seekToDefaultPosition(index)
+                it.prepare()
+                it.play()
+            }
+        }
+    }
+    fun shuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
+    fun repeat() {
+        controller?.let {
+            it.repeatMode = when (it.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+        }
+    }
+
+    fun syncFavourites(tracks: List<HomeTrack>) {
+        tracks.forEach { favourites[it.id] = it.favourite }
+        if (mutableState.value.queue.any { track ->
+                favourites[track.id]?.let { it != track.favourite } == true
+            }) {
+            publish(rebuildQueue = true)
+        }
+    }
+
+    fun favourite(onUpdated: () -> Unit) {
+        val player = controller ?: return
+        val index = player.currentMediaItemIndex
+        if (index !in 0 until player.mediaItemCount) return
+        val item = player.getMediaItemAt(index)
+        val track = mutableState.value.track ?: return
+        if (mutableState.value.favouriteBusy) return
+        val mediaKey = item.mediaId
+        val previous = track.favourite
+        rememberFavourite(mediaKey, track.id, !previous)
+        showFavourite(index, track, !previous)
+        mutableState.value = mutableState.value.copy(favouriteBusy = true, message = null)
+        viewModelScope.launch {
+            try {
+                val desired = !previous
+                val libraryId: String
+                val known = track.id.isBlank()
+                var already = if (known) null else track.favourite
+                if (known) {
+                    val video = track.videoId.orEmpty().ifBlank { item.catalogVideoId() }
+                    if (video.length != 11) error("This song cannot be saved to favourites yet.")
+                    val created = withContext(Dispatchers.IO) {
+                        MuifyBackend.repository.importSearchSong(
+                            MusicSearchHit(
+                                id = video,
+                                kind = MusicSearchKind.SONG,
+                                title = track.title.ifBlank { "Untitled" },
+                                artist = track.artist,
+                                thumbnail = track.artworkUrl,
+                                duration = track.duration,
+                                album = track.album
+                            )
+                        )
+                    }
+                    libraryId = created.id
+                    already = created.favourite
+                } else {
+                    libraryId = track.id
+                }
+                val loved = if (already == desired) desired else {
+                    withContext(Dispatchers.IO) { MuifyBackend.repository.toggleFavourite(libraryId) }
+                }
+                rememberFavourite(mediaKey, libraryId, loved)
+                showFavourite(player.currentMediaItemIndex, track, loved, libraryId)
+                onUpdated()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                rememberFavourite(mediaKey, track.id, previous)
+                showFavourite(index, track, previous)
+                mutableState.value = mutableState.value.copy(
+                    message = e.message ?: "Could not update this favourite. Try again."
+                )
+            } finally {
+                mutableState.value = mutableState.value.copy(favouriteBusy = false)
+            }
+        }
+    }
+
+    private fun rememberFavourite(mediaKey: String, libraryId: String, loved: Boolean) {
+        if (mediaKey.isNotBlank()) favourites[mediaKey] = loved
+        if (libraryId.isNotBlank()) favourites[libraryId] = loved
+    }
+
+    private fun showFavourite(index: Int, track: HomeTrack, loved: Boolean, libraryId: String = track.id) {
+        val state = mutableState.value
+        mutableState.value = state.copy(queue = state.queue.mapIndexed { itemIndex, row ->
+            val sameSong = itemIndex == index ||
+                (libraryId.isNotBlank() && row.id == libraryId) ||
+                (track.videoId.orEmpty().length == 11 && row.videoId == track.videoId && row.id.isBlank() && track.id.isBlank())
+            if (sameSong) row.copy(favourite = loved) else row
+        })
+    }
+
+    fun saveOnDevice() {
+        val track = mutableState.value.track ?: return
+        if (mutableState.value.savingId != null) return
+        mutableState.value = mutableState.value.copy(savingId = track.id, message = null)
+        viewModelScope.launch {
+            try {
+                OfflineTracks.save(getApplication(), track.id)
+                mutableState.value = mutableState.value.copy(
+                    savedIds = mutableState.value.savedIds + track.id,
+                    message = "Saved on this device."
+                )
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutableState.value = mutableState.value.copy(message = e.message ?: "Could not save this song.")
+            } finally {
+                mutableState.value = mutableState.value.copy(savingId = null)
+            }
+        }
+    }
+
+    private fun refreshSaved() {
+        val ids = mutableState.value.queue.map { it.id }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                ids.filter { OfflineTracks.file(getApplication(), it).exists() }.toSet()
+            }
+            mutableState.value = mutableState.value.copy(savedIds = mutableState.value.savedIds + saved)
+        }
+    }
+
+    private fun publish(rebuildQueue: Boolean = false) {
+        val player = controller ?: return
+        val expected = pendingSelection
+        if (expected != null && player.currentMediaItem?.mediaId != expected) return
+        pendingSelection = null
+        val previous = mutableState.value
+        val queue = if (!rebuildQueue) previous.queue else (0 until player.mediaItemCount).map { index ->
+            val item = player.getMediaItemAt(index)
+            val meta = item.mediaMetadata
+            val pending = item.isPendingTrack()
+            HomeTrack(
+                id = item.libraryId().orEmpty(),
+                title = meta.title?.toString().orEmpty(),
+                artist = meta.artist?.toString().orEmpty(),
+                artworkUrl = meta.artworkUri?.toString(),
+                favourite = favourites[item.mediaId]
+                    ?: item.libraryId()?.let { favourites[it] }
+                    ?: meta.extras?.getBoolean("favourite")
+                    ?: false,
+                duration = item.storedDurationMs(),
+                videoId = item.catalogVideoId().ifBlank { null },
+                status = if (pending) "external" else "ready",
+                album = item.albumName()
+            )
+        }
+        val index = player.currentMediaItemIndex.coerceAtLeast(0)
+        val queueOrderChanged = rebuildQueue || previous.index != index ||
+            previous.repeat != player.repeatMode || previous.shuffle != player.shuffleModeEnabled
+        mutableState.value = previous.copy(
+            queue = queue, index = index,
+            upNextIndices = if (!queueOrderChanged) previous.upNextIndices else buildList {
+                var next = player.nextMediaItemIndex
+                while (next != C.INDEX_UNSET && next != index && size < queue.size) {
+                    add(next)
+                    next = player.currentTimeline.getNextWindowIndex(next,
+                        if (player.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else player.repeatMode,
+                        player.shuffleModeEnabled)
+                }
+            },
+            playing = !queue.getOrNull(index).isWaitingForAudio() &&
+                player.playerError == null && player.playWhenReady && player.playbackState != Player.STATE_ENDED,
+            buffering = queue.getOrNull(index).isWaitingForAudio() || player.playbackState == Player.STATE_BUFFERING,
+            shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
+            error = if (!queue.getOrNull(index).isWaitingForAudio() && player.playerError != null && !deviceHasInternet()) {
+                "Could not play this song. Check your connection and try Play again."
+            } else null
+        )
+    }
+
+    private fun publishProgress() {
+        val player = controller ?: return
+        val track = mutableState.value.track
+        mutableProgress.value = PlaybackProgress(
+            trackId = track?.id,
+            position = player.currentPosition.coerceAtLeast(0),
+            duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: track?.duration ?: 0L,
+            buffered = player.bufferedPosition.coerceAtLeast(0)
+        )
+    }
+
+    private fun updateProgress() {
+        val player = controller ?: return
+        val shouldPoll = mutableProgress.subscriptionCount.value > 0 && player.playerError == null &&
+            player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        if (!shouldPoll) {
+            progressJob?.cancel()
+            progressJob = null
+        } else if (progressJob?.isActive != true) {
+            progressJob = viewModelScope.launch {
+                while (isActive && mutableProgress.subscriptionCount.value > 0 &&
+                    player.playerError == null && player.playWhenReady && player.playbackState != Player.STATE_ENDED) {
+                    publishProgress()
+                    delay(250)
+                }
+            }
+        }
+    }
+
+    private fun deviceHasInternet(): Boolean {
+        val manager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    override fun onCleared() {
+        controller?.removeListener(listener)
+        val future = connection
+        connection = null
+        if (future != null) MediaController.releaseFuture(future)
+        imageLoader.shutdown()
+        super.onCleared()
+    }
+}
+
+private fun HomeTrack?.isWaitingForAudio(): Boolean = this != null && id.isBlank() && status != "ready"

@@ -1,0 +1,436 @@
+package com.example.muify
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheEvictor
+import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.*
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+
+object MuifyBackend {
+    @Volatile private var instance: HomeRepository? = null
+    fun initialize(context: android.content.Context) {
+        if (instance == null) synchronized(this) {
+            if (instance == null) instance = HomeRepository(context.applicationContext)
+        }
+    }
+    val repository: HomeRepository
+        get() = checkNotNull(instance) { "MuifyBackend must be initialized by MainActivity first." }
+}
+
+@UnstableApi
+class PlaybackService : MediaSessionService() {
+    companion object {
+        // Both the service and its UI controller run in the app process.
+        internal var hasSession = false
+            private set
+    }
+
+    private var session: MediaSession? = null
+    private var streamCache: SimpleCache? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var historyJob: Job? = null
+    private var watchJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var prefetchingId: String? = null
+    private var wholeJob: Job? = null
+    private var wholeId: String? = null
+    private var finishedId: String? = null
+    private var restoring = false
+    private var recommendations: RecommendationController? = null
+    private var listenGeneration = 0
+    @Volatile private var listenedSeconds = 0.0
+    private val evictor = PinnedLeastRecentlyUsedEvictor(512L * 1024 * 1024)
+
+    override fun onCreate() {
+        super.onCreate()
+        MuifyBackend.initialize(applicationContext)
+        val repository = MuifyBackend.repository
+        val saved = PlaybackStore.read(this)
+        saved?.items?.getOrNull(saved.index)?.mediaId?.let { current ->
+            val next = saved.items.getOrNull(saved.index + 1)?.mediaId
+            evictor.pinnedKeys = setOfNotNull(trackCacheKey(current), next?.let(::trackCacheKey))
+        }
+        val cache = SimpleCache(
+            File(filesDir, "stream-cache"),
+            evictor,
+            StandaloneDatabaseProvider(this)
+        )
+        streamCache = cache
+        val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(repository.client))
+        val resolving = ResolvingDataSource.Factory(upstream) { spec ->
+            if (spec.uri.scheme != "muify") spec else if (spec.uri.host == "pending") {
+                throw java.io.IOException("This song is still being prepared.")
+            } else {
+                val id = Uri.decode(spec.uri.lastPathSegment.orEmpty())
+                val savedFile = OfflineTracks.file(this, id)
+                val uri = if (savedFile.exists()) Uri.fromFile(savedFile) else {
+                    // The shared HTTP client authenticates the stream with the account session.
+                    Uri.parse(repository.streamUrl(id))
+                }
+                spec.withUri(uri)
+            }
+        }
+        val cached = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(resolving)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cached))
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30_000, 120_000, 1_000, 2_000)
+                    .build()
+            )
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        recommendations = RecommendationController(
+            player,
+            scope,
+            onQueueChanged = {
+                if (!restoring) PlaybackStore.write(this, player)
+                pinAround(player)
+            },
+            onPlayable = { id ->
+                cacheWhole(id)
+                startHistory(player, id)
+                pinAround(player)
+            }
+        )
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (recommendations?.applying == true) return
+                val heard = listenedSeconds
+                recommendations?.onTransition(reason, heard)
+                prefetchingId = null
+                if (!restoring) PlaybackStore.write(this@PlaybackService, player)
+                val current = player.currentMediaItem
+                if (current?.isMuifyTrack() != true) return
+                pinAround(player)
+                val id = current.libraryId()
+                if (id != null) startHistory(player, id)
+                // Finish the song we just left. Caching the new one here fights the player for the file.
+                val left = finishedId
+                finishedId = id
+                if (left != null && left != id) cacheWhole(left)
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (recommendations?.applying == true || restoring) return
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    recommendations?.abandonInFlight()
+                    recommendations?.onPlaylistChanged()
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) recommendations?.onQueueEnded(listenedSeconds)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) recommendations?.onPlaying()
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                recommendations?.onPlayerError()
+            }
+        })
+        if (saved != null) {
+            restoring = true
+            recommendations?.restoring = true
+            player.setMediaItems(saved.items, saved.index, saved.positionMs)
+            player.shuffleModeEnabled = saved.shuffle
+            player.repeatMode = saved.repeat
+            player.prepare()
+            player.playWhenReady = false
+            if (player.currentPosition < 500 && saved.positionMs > 1_000) {
+                player.seekTo(saved.index, saved.positionMs)
+            }
+            restoring = false
+            recommendations?.restoring = false
+            recommendations?.captureCurrent()
+            pinAround(player)
+        }
+        val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // /api/artwork requires the session cookie. The default loader does not send it, so the
+        // notification thumbnail stays blank.
+        val artworkLoader = androidx.media3.session.CacheBitmapLoader(
+            androidx.media3.datasource.DataSourceBitmapLoader(
+                androidx.media3.datasource.DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(),
+                OkHttpDataSource.Factory(repository.client),
+                null,
+                512
+            )
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(activity)
+            .setBitmapLoader(artworkLoader)
+            .setCallback(object : MediaSession.Callback {
+                override fun onSetMediaItems(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: MutableList<MediaItem>,
+                    startIndex: Int,
+                    startPositionMs: Long
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    // A whole-file download of the current song holds the cache. Cancel it
+                    // before the player opens the song that was just chosen.
+                    cancelCaching()
+                    recommendations?.abandonInFlight()
+                    return Futures.immediateFuture(
+                        MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                    )
+                }
+            })
+            .build()
+        hasSession = true
+        cacheReaders = cached
+        watchJob = scope.launch {
+            var savedPosition = Long.MIN_VALUE
+            var savedIndex = -2
+            while (isActive) {
+                recommendations?.tick(player.duration)
+                maybePrefetch(player)
+                val index = player.currentMediaItemIndex
+                val position = player.currentPosition
+                val positionReady = position > 0 ||
+                    player.playbackState == Player.STATE_READY ||
+                    player.playbackState == Player.STATE_ENDED
+                if (player.mediaItemCount > 0 && positionReady &&
+                    (index != savedIndex || abs(position - savedPosition) >= 5_000)) {
+                    PlaybackStore.write(this@PlaybackService, player)
+                    savedIndex = index
+                    savedPosition = position
+                }
+                delay(1_000)
+            }
+        }
+    }
+
+    private var cacheReaders: CacheDataSource.Factory? = null
+
+    private fun pinAround(player: Player) {
+        val current = player.currentMediaItem?.takeIf { it.isMuifyTrack() }?.libraryId()
+        val nextIndex = player.nextMediaItemIndex
+        val next = if (nextIndex != C.INDEX_UNSET) {
+            player.getMediaItemAt(nextIndex).takeIf { it.isMuifyTrack() }?.libraryId()
+        } else null
+        evictor.pinnedKeys = setOfNotNull(current?.let(::trackCacheKey), next?.let(::trackCacheKey))
+    }
+
+    private fun cancelCaching() {
+        wholeJob?.cancel()
+        wholeJob = null
+        wholeId = null
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchingId = null
+    }
+
+    private fun maybePrefetch(player: Player) {
+        pinAround(player)
+        val duration = player.duration
+        val remaining = if (duration == C.TIME_UNSET || duration <= 0) Long.MAX_VALUE
+            else duration - player.currentPosition
+        if (remaining > 20_000L) return
+        val nextIndex = player.nextMediaItemIndex
+        if (nextIndex == C.INDEX_UNSET || nextIndex == player.currentMediaItemIndex) return
+        val nextItem = player.getMediaItemAt(nextIndex)
+        if (!nextItem.isMuifyTrack()) return
+        val id = nextItem.libraryId() ?: return
+        if (id == prefetchingId || id == wholeId) return
+        prefetchingId = id
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            try {
+                writeWholeSong(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (prefetchingId == id) prefetchingId = null
+            }
+        }
+    }
+
+    /** Saves the entire file under filesDir so a later play does not download it again. */
+    private fun cacheWhole(id: String) {
+        if (id.isBlank() || id.startsWith("pending:") || id == wholeId || cacheReaders == null) return
+        wholeId = id
+        wholeJob?.cancel()
+        wholeJob = scope.launch(Dispatchers.IO) {
+            try {
+                writeWholeSong(id)
+            } catch (e: CancellationException) {
+                if (wholeId == id) wholeId = null
+                throw e
+            } catch (_: Exception) {
+                if (wholeId == id) wholeId = null
+            }
+        }
+    }
+
+    private suspend fun writeWholeSong(id: String) {
+        val readers = cacheReaders ?: return
+        val dataSource = readers.createDataSource()
+        val writer = CacheWriter(dataSource, DataSpec(Uri.parse(trackCacheKey(id))), null, null)
+        try {
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { writer.cancel() }
+                try {
+                    writer.cache()
+                    if (continuation.isActive) continuation.resume(Unit)
+                } catch (e: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+            }
+        } finally {
+            runCatching { dataSource.close() }
+        }
+    }
+
+    private fun startHistory(player: Player, id: String) {
+        if (id.isBlank() || id.startsWith("pending:")) return
+        historyJob?.cancel()
+        listenGeneration++
+        val generation = listenGeneration
+        listenedSeconds = 0.0
+        historyJob = scope.launch { reportPlayback(player, id, generation) }
+    }
+
+    private suspend fun reportPlayback(player: Player, id: String, generation: Int) {
+        var historyId: String? = null
+        var listened = 0.0
+        try {
+            while (!player.isPlaying) {
+                if (generation != listenGeneration) return
+                delay(200)
+            }
+            if (generation != listenGeneration) return
+            historyId = MuifyBackend.repository.beginPlay(id)
+            var last = SystemClock.elapsedRealtime()
+            var lastReport = last
+            var wasPlaying = player.isPlaying
+            while (currentCoroutineContext().isActive && generation == listenGeneration) {
+                delay(1000)
+                if (generation != listenGeneration) return
+                val now = SystemClock.elapsedRealtime()
+                if (wasPlaying && player.isPlaying) listened += (now - last).coerceAtMost(2000) / 1000.0
+                wasPlaying = player.isPlaying
+                last = now
+                listenedSeconds = listened
+                if (now - lastReport >= 15000) {
+                    MuifyBackend.repository.reportListening(historyId, listened)
+                    lastReport = now
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: java.io.IOException) {
+            // Listening reports can fail independently of the audio stream.
+        } finally {
+            val history = historyId
+            if (history != null && listened > 0) withContext(NonCancellable) {
+                runCatching { MuifyBackend.repository.reportListening(history, listened) }
+            }
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        session?.player?.let { PlaybackStore.write(this, it) }
+        val player = session?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        recommendations?.close()
+        recommendations = null
+        watchJob?.cancel()
+        wholeJob?.cancel()
+        prefetchJob?.cancel()
+        historyJob?.cancel()
+        session?.player?.let { PlaybackStore.write(this, it) }
+        session?.run { player.release(); release() }
+        session = null
+        hasSession = false
+        streamCache?.release()
+        streamCache = null
+        scope.cancel()
+        super.onDestroy()
+    }
+}
+
+/** Drops the oldest cached audio, but never the song that is loaded or the one being prefetched. */
+@UnstableApi
+private class PinnedLeastRecentlyUsedEvictor(private val maxBytes: Long) : CacheEvictor {
+    private val spans = java.util.TreeSet(compareBy<CacheSpan>({ it.lastTouchTimestamp }, { it.key }, { it.position }))
+    private var currentSize = 0L
+    @Volatile var pinnedKeys: Set<String> = emptySet()
+
+    override fun requiresCacheSpanTouches(): Boolean = true
+    override fun onCacheInitialized() {}
+
+    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+        if (length != C.LENGTH_UNSET.toLong()) evict(cache, length)
+    }
+
+    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+        spans.add(span)
+        currentSize += span.length
+        evict(cache, 0)
+    }
+
+    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
+        spans.remove(span)
+        currentSize -= span.length
+    }
+
+    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+        onSpanRemoved(cache, oldSpan)
+        onSpanAdded(cache, newSpan)
+    }
+
+    private fun evict(cache: Cache, needed: Long) {
+        val protected = pinnedKeys
+        while (currentSize + needed > maxBytes) {
+            val victim = spans.firstOrNull { it.key !in protected } ?: return
+            try {
+                cache.removeSpan(victim)
+            } catch (_: Cache.CacheException) {
+                spans.remove(victim)
+                return
+            }
+        }
+    }
+}

@@ -1,0 +1,165 @@
+package com.example.muify
+
+import android.os.SystemClock
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+private val musicVideoId = Regex("[A-Za-z0-9_-]{11}")
+private val musicDuration = Regex("\\d{1,3}:\\d{2}(?::\\d{2})?")
+private val metadataSeparators = setOf("Song", "Album", "Single", "EP", " • ", " · ")
+
+enum class MusicSearchKind(val filter: String) { SONG("II"), ARTIST("Ig"), ALBUM("IY") }
+
+data class MusicSearchHit(
+    val id: String, val kind: MusicSearchKind, val title: String, val artist: String,
+    val thumbnail: String?, val duration: Long = 0, val album: String = "",
+    val artistId: String = "", val albumId: String = ""
+)
+
+/** Public catalogue lookup from the device. No Muify session cookies are sent to Google. */
+class YouTubeMusicClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .cookieJar(CookieJar.NO_COOKIES)
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS).build()
+) {
+    private data class Cached(val time: Long, val hits: List<MusicSearchHit>)
+    private val cache = LruCache<String, Cached>(48)
+    private val version = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date()).let { "1.$it.01.00" }
+    @Volatile private var visitorData: String? = null
+
+    suspend fun search(query: String, kind: MusicSearchKind): List<MusicSearchHit> =
+        withContext(Dispatchers.Default) {
+            val key = "${kind.name}:${query.lowercase(Locale.ROOT)}"
+            cache.get(key)?.takeIf { SystemClock.elapsedRealtime() - it.time < 5 * 60_000 }
+                ?.let { return@withContext it.hits }
+            // Same WEB_REMIX filters used by ytmusicapi. This is an unofficial, changeable API.
+            val body = buildJsonObject {
+                putJsonObject("context") {
+                    putJsonObject("client") {
+                        put("clientName", "WEB_REMIX")
+                        put("clientVersion", version)
+                        put("hl", "en")
+                        put("gl", Locale.getDefault().country.takeIf { it.length == 2 } ?: "US")
+                        visitorData?.let { put("visitorData", it) }
+                    }
+                    putJsonObject("user") {}
+                }
+                put("query", query)
+                put("params", "EgWKAQ${kind.filter}AWoMEA4QChADEAQQCRAF")
+            }
+            val request = Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/search?alt=json")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                .header("Origin", "https://music.youtube.com")
+                .header("X-Youtube-Client-Name", "67")
+                .header("X-Youtube-Client-Version", version)
+                .apply { visitorData?.let { header("X-Goog-Visitor-Id", it) } }
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val response = execute(request)
+            response.obj("responseContext")?.str("visitorData")?.let { visitorData = it }
+            if (response["error"] != null || response["contents"] == null)
+                throw IOException("YouTube Music returned an unexpected search response.")
+            val hits = parseMusicSearch(response, kind)
+            cache.put(key, Cached(SystemClock.elapsedRealtime(), hits))
+            hits
+        }
+
+    private suspend fun execute(request: Request): JsonObject = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(e)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val json = response.use {
+                        if (!it.isSuccessful) throw IOException("YouTube Music search failed (HTTP ${it.code}).")
+                        Json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject
+                    }
+                    if (continuation.isActive) continuation.resume(json)
+                } catch (e: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+            }
+        })
+    }
+
+    companion object { val shared: YouTubeMusicClient by lazy { YouTubeMusicClient() } }
+}
+
+/** Parse result renderers only; menu commands and recommendations cannot become duplicate hits. */
+internal fun parseMusicSearch(root: JsonObject, kind: MusicSearchKind): List<MusicSearchHit> {
+    val hits = LinkedHashMap<String, MusicSearchHit>()
+    fun visit(element: JsonElement) {
+        when (element) {
+            is JsonArray -> element.forEach(::visit)
+            is JsonObject -> {
+                val row = element.obj("musicResponsiveListItemRenderer")
+                if (row == null) {
+                    element.values.forEach(::visit)
+                } else {
+                    parseMusicRow(row, kind)?.let { hits.putIfAbsent(it.id, it) }
+                }
+            }
+            else -> Unit
+        }
+    }
+    visit(root["contents"] ?: return emptyList())
+    return hits.values.take(if (kind == MusicSearchKind.SONG) 20 else 8)
+}
+
+private fun parseMusicRow(row: JsonObject, kind: MusicSearchKind): MusicSearchHit? {
+    val columns = row["flexColumns"] as? JsonArray ?: return null
+    fun runs(index: Int): List<JsonObject> = (columns.getOrNull(index) as? JsonObject)
+        ?.obj("musicResponsiveListItemFlexColumnRenderer")?.obj("text")
+        ?.get("runs")?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
+    val titleRuns = runs(0)
+    val title = titleRuns.joinToString("") { it.str("text").orEmpty() }.trim()
+    if (title.isBlank()) return null
+    val metadata = runs(1)
+    fun browse(run: JsonObject): String? = run.obj("navigationEndpoint")?.obj("browseEndpoint")?.str("browseId")
+    val browseId = row.obj("navigationEndpoint")?.obj("browseEndpoint")?.str("browseId")
+        ?: titleRuns.firstNotNullOfOrNull(::browse)
+    val videoId = row.obj("playlistItemData")?.str("videoId")
+        ?: titleRuns.firstNotNullOfOrNull { it.obj("navigationEndpoint")?.obj("watchEndpoint")?.str("videoId") }
+        ?: row.obj("overlay")?.obj("musicItemThumbnailOverlayRenderer")?.obj("content")
+            ?.obj("musicPlayButtonRenderer")?.obj("playNavigationEndpoint")?.obj("watchEndpoint")?.str("videoId")
+    val id = if (kind == MusicSearchKind.SONG) videoId?.takeIf { it.matches(musicVideoId) }
+        else browseId
+    if (id.isNullOrBlank()) return null
+    val artistRuns = metadata.filter { browse(it)?.startsWith("UC") == true }
+    val artist = artistRuns.joinToString(", ") { it.str("text").orEmpty() }.ifBlank {
+        metadata.firstOrNull { it.str("text") !in metadataSeparators }
+            ?.str("text").orEmpty()
+    }
+    val albumRun = metadata.firstOrNull { browse(it)?.startsWith("MPRE") == true }
+    val duration = metadata.firstNotNullOfOrNull {
+        it.str("text")?.takeIf { value -> value.matches(musicDuration) }
+    }?.split(":")?.fold(0L) { total, part -> total * 60 + part.toLong() }?.times(1000) ?: 0L
+    val thumbs = row.obj("thumbnail")?.obj("musicThumbnailRenderer")?.obj("thumbnail")?.get("thumbnails") as? JsonArray
+    val thumb = (thumbs?.lastOrNull() as? JsonObject)?.str("url")?.takeIf { it.startsWith("https://") }
+    return MusicSearchHit(id, kind, title, if (kind == MusicSearchKind.ARTIST) title else artist,
+        thumb, duration, albumRun?.str("text").orEmpty(), artistRuns.firstOrNull()?.let(::browse).orEmpty(),
+        if (kind == MusicSearchKind.ALBUM) id else albumRun?.let(::browse).orEmpty())
+}
+
+private fun JsonObject.obj(key: String) = get(key) as? JsonObject
+private fun JsonObject.str(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
