@@ -454,7 +454,18 @@ fun ExpandedPlayer(
                         }
                     }
                     Spacer(Modifier.height(headerGap))
-                    AsyncImage(track.artworkUrl, contentDescription = track.title, imageLoader = loader,
+                    val artworkContext = LocalContext.current
+                    val artworkPx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1) }
+                    val cover = remember(artworkContext, track.artworkUrl, artworkPx) {
+                        ImageRequest.Builder(artworkContext)
+                            .data(track.artworkUrl)
+                            .size(artworkPx)
+                            .scale(Scale.FILL)
+                            .precision(Precision.EXACT)
+                            .decoderDispatcher(artworkDecodeDispatcher)
+                            .build()
+                    }
+                    AsyncImage(cover, contentDescription = track.title, imageLoader = loader,
                         modifier = Modifier.size(artSize)
                             .align(Alignment.CenterHorizontally)
                             .clip(RoundedCornerShape(18.dp)).background(Color.Black),

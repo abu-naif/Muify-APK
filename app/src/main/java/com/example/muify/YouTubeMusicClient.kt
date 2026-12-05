@@ -155,7 +155,17 @@ private fun parseMusicRow(row: JsonObject, kind: MusicSearchKind): MusicSearchHi
         it.str("text")?.takeIf { value -> value.matches(musicDuration) }
     }?.split(":")?.fold(0L) { total, part -> total * 60 + part.toLong() }?.times(1000) ?: 0L
     val thumbs = row.obj("thumbnail")?.obj("musicThumbnailRenderer")?.obj("thumbnail")?.get("thumbnails") as? JsonArray
-    val thumb = (thumbs?.lastOrNull() as? JsonObject)?.str("url")?.takeIf { it.startsWith("https://") }
+    val thumb = thumbs?.asSequence()
+        ?.filterIsInstance<JsonObject>()
+        ?.mapNotNull { candidate ->
+            val url = candidate.str("url")?.takeIf { it.startsWith("https://") && it.length > 8 }
+                ?: return@mapNotNull null
+            val width = candidate.str("width")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val height = candidate.str("height")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            url to (width.toLong() * height)
+        }
+        ?.reduceOrNull { best, next -> if (next.second >= best.second) next else best }
+        ?.first
     return MusicSearchHit(id, kind, title, if (kind == MusicSearchKind.ARTIST) title else artist,
         thumb, duration, albumRun?.str("text").orEmpty(), artistRuns.firstOrNull()?.let(::browse).orEmpty(),
         if (kind == MusicSearchKind.ALBUM) id else albumRun?.let(::browse).orEmpty())
