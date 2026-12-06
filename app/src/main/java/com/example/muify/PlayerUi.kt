@@ -106,8 +106,10 @@ fun MiniPlayer(
             .build()
     }
     Column(
-        Modifier.padding(horizontal = 12.dp)
-            .fillMaxWidth().muifyGlass(RoundedCornerShape(17.dp), heavy = true)
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp)
+            .muifyGlass(RoundedCornerShape(17.dp), heavy = true)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
