@@ -99,7 +99,7 @@ internal object PlaybackStore {
 
 internal fun trackCacheKey(id: String): String = "muify://track/${Uri.encode(id)}"
 
-internal fun HomeTrack.toPlaybackItem(): MediaItem = playbackMediaItem(
+internal fun HomeTrack.toPlaybackItem(playlistName: String? = null): MediaItem = playbackMediaItem(
     id = id,
     title = title,
     artist = artist,
@@ -109,7 +109,8 @@ internal fun HomeTrack.toPlaybackItem(): MediaItem = playbackMediaItem(
     favourite = favourite,
     videoId = videoId.orEmpty(),
     suggested = false,
-    pending = id.isBlank()
+    pending = id.isBlank(),
+    playlistName = playlistName
 )
 
 internal fun playbackMediaItem(
@@ -122,7 +123,8 @@ internal fun playbackMediaItem(
     favourite: Boolean,
     videoId: String,
     suggested: Boolean,
-    pending: Boolean
+    pending: Boolean,
+    playlistName: String? = null
 ): MediaItem {
     val video = videoId.takeIf { it.length == 11 }.orEmpty()
     val waiting = pending || id.isBlank()
@@ -141,6 +143,7 @@ internal fun playbackMediaItem(
                     putLong("duration", durationMs)
                     putBoolean("favourite", favourite)
                     putString("album", album)
+                    if (!playlistName.isNullOrBlank()) putString("playlistName", playlistName)
                     putString("videoId", video)
                     putBoolean("suggested", suggested)
                 })
@@ -173,6 +176,8 @@ internal fun MediaItem.isSuggestedTrack(): Boolean =
 internal fun MediaItem.isPendingTrack(): Boolean =
     localConfiguration?.uri?.host == "pending" || mediaId.startsWith("pending:")
 
+internal fun MediaItem.playlistName(): String? = mediaMetadata.extras?.getString("playlistName")
+
 internal fun MediaItem.albumName(): String =
     mediaMetadata.albumTitle?.toString().orEmpty().ifBlank {
         mediaMetadata.extras?.getString("album").orEmpty()
@@ -183,13 +188,14 @@ internal fun MediaItem.storedDurationMs(): Long =
 
 private fun MediaItem.toJson() = buildJsonObject {
     val meta = mediaMetadata
-    put("id", mediaId)
+    put("id", if (localConfiguration?.uri?.host == "hybrid") "pending:${catalogVideoId()}" else mediaId)
     put("title", meta.title?.toString().orEmpty())
     put("artist", meta.artist?.toString().orEmpty())
     put("artwork", meta.artworkUri?.toString().orEmpty())
     put("duration", storedDurationMs())
     put("favourite", meta.extras?.getBoolean("favourite") ?: false)
     put("album", albumName())
+    playlistName()?.let { put("playlistName", it) }
     put("videoId", catalogVideoId())
     put("suggested", isSuggestedTrack())
 }
@@ -210,7 +216,8 @@ private fun JsonObject.toMediaItem(): MediaItem {
         favourite = this["favourite"]?.jsonPrimitive?.booleanOrNull ?: false,
         videoId = videoId,
         suggested = this["suggested"]?.jsonPrimitive?.booleanOrNull ?: false,
-        pending = pending
+        pending = pending,
+        playlistName = this["playlistName"]?.jsonPrimitive?.contentOrNull
     )
 }
 

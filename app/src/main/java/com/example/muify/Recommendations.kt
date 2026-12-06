@@ -23,7 +23,8 @@ internal class RecommendationController(
     private val player: ExoPlayer,
     private val scope: CoroutineScope,
     private val onQueueChanged: () -> Unit,
-    private val onPlayable: (String) -> Unit
+    private val onPlayable: (String) -> Unit,
+    private val prepareHybrid: suspend (MediaItem) -> Boolean
 ) {
     var restoring: Boolean = false
     var applying: Boolean = false
@@ -34,6 +35,7 @@ internal class RecommendationController(
     private var prepareJob: Job? = null
     private var continueJob: Job? = null
     private var preparingVideoId: String? = null
+    private var preparingCurrent = false
     private var prepareRetryAt = 0L
     private var emptySeed = ""
     private var backoffSeed = ""
@@ -294,8 +296,7 @@ internal class RecommendationController(
     }
 
     private fun maybePrepare() {
-        if (player.repeatMode == Player.REPEAT_MODE_ONE) return
-        val next = nextIndex()
+        val next = if (player.repeatMode == Player.REPEAT_MODE_ONE) null else nextIndex()
         val target = when {
             player.currentMediaItem?.isPendingTrack() == true -> player.currentMediaItemIndex
             next != null && player.getMediaItemAt(next).isPendingTrack() -> next
@@ -331,9 +332,14 @@ internal class RecommendationController(
         if (!item.isPendingTrack()) return
         val videoId = item.catalogVideoId()
         if (videoId.length != 11) return
-        if (videoId == preparingVideoId && prepareJob?.isActive == true) return
-        if (android.os.SystemClock.elapsedRealtime() < prepareRetryAt && videoId == preparingVideoId) return
+        val isCurrent = index == player.currentMediaItemIndex
+        val sameAttempt = videoId == preparingVideoId && isCurrent == preparingCurrent
+        if (sameAttempt && (prepareJob?.isActive == true ||
+                android.os.SystemClock.elapsedRealtime() < prepareRetryAt)) return
+        prepareJob?.cancel()
         preparingVideoId = videoId
+        preparingCurrent = isCurrent
+        prepareRetryAt = 0L
         val suggested = item.isSuggestedTrack()
         val hit = MusicSearchHit(
             id = videoId,
@@ -344,12 +350,16 @@ internal class RecommendationController(
             duration = item.storedDurationMs(),
             album = item.albumName()
         )
-        prepareJob?.cancel()
         prepareJob = scope.launch {
             val ready = try {
+                if (isCurrent && player.currentMediaItem == item && prepareHybrid(item)) {
+                    preparingVideoId = null
+                    prepareRetryAt = 0L
+                    onQueueChanged()
+                    return@launch
+                }
                 resolve(hit)
             } catch (e: CancellationException) {
-                if (preparingVideoId == videoId) preparingVideoId = null
                 throw e
             } catch (_: Exception) {
                 preparingVideoId = videoId
@@ -360,7 +370,7 @@ internal class RecommendationController(
             val wasCurrent = at == player.currentMediaItemIndex
             applying = true
             try {
-                player.replaceMediaItem(at, ready.toPlaybackItem().suggestedCopy(suggested))
+                player.replaceMediaItem(at, ready.toPlaybackItem(item.playlistName()).suggestedCopy(suggested))
             } finally {
                 applying = false
             }
@@ -611,7 +621,8 @@ private fun MediaItem.asManual(): MediaItem = playbackMediaItem(
     favourite = mediaMetadata.extras?.getBoolean("favourite") ?: false,
     videoId = catalogVideoId(),
     suggested = false,
-    pending = isPendingTrack()
+    pending = isPendingTrack(),
+    playlistName = playlistName()
 )
 
 private fun MediaItem.suggestedCopy(suggested: Boolean): MediaItem = playbackMediaItem(
@@ -624,7 +635,8 @@ private fun MediaItem.suggestedCopy(suggested: Boolean): MediaItem = playbackMed
     favourite = mediaMetadata.extras?.getBoolean("favourite") ?: false,
     videoId = catalogVideoId(),
     suggested = suggested,
-    pending = isPendingTrack()
+    pending = isPendingTrack(),
+    playlistName = playlistName()
 )
 
 /** Plays existing songs in their current order, then anything appended after them. */

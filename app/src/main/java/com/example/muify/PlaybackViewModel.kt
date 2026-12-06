@@ -37,7 +37,8 @@ data class PlaybackState(
     val savingId: String? = null,
     val savedIds: Set<String> = emptySet(),
     val message: String? = null,
-    val favouriteBusy: Boolean = false
+    val favouriteBusy: Boolean = false,
+    val playlistName: String? = null
 ) {
     val track: HomeTrack? get() = queue.getOrNull(index)
 }
@@ -52,7 +53,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private val favourites = mutableMapOf<String, Boolean>()
-    private var pendingQueue: Pair<List<HomeTrack>, Int>? = null
+    private data class PendingQueue(val tracks: List<HomeTrack>, val index: Int, val playlistName: String?)
+    private var pendingQueue: PendingQueue? = null
     private var pendingSelection: String? = null
     private var connection: ListenableFuture<MediaController>? = null
     private val listener = object : Player.Listener {
@@ -88,7 +90,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     pendingQueue = null
                     stopAndForget(controller)
                 } else {
-                    pendingQueue?.let { (tracks, index) -> play(tracks, index) }
+                    pendingQueue?.let { (tracks, index, playlistName) -> playFromPlaylist(tracks, index, playlistName) }
                     pendingQueue = null
                 }
                 publish(rebuildQueue = true)
@@ -125,19 +127,21 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         mutableProgress.value = PlaybackProgress()
     }
 
-    fun play(tracks: List<HomeTrack>, index: Int = 0) {
+    fun play(tracks: List<HomeTrack>, index: Int = 0) = playFromPlaylist(tracks, index, null)
+
+    fun playFromPlaylist(tracks: List<HomeTrack>, index: Int, playlistName: String?) {
         pendingClear = false
         if (tracks.isEmpty() || index !in tracks.indices) return
-        val items = tracks.map { it.toPlaybackItem() }
+        val items = tracks.map { it.toPlaybackItem(playlistName) }
         pendingSelection = items[index].mediaId
         // Show the chosen song on the bar before the session finishes swapping.
         mutableState.value = mutableState.value.copy(
-            queue = tracks, index = index, playing = false, buffering = true,
+            queue = tracks, index = index, playlistName = playlistName, playing = false, buffering = true,
             error = null, message = null, upNextIndices = emptyList()
         )
         val player = controller
         if (player == null) {
-            pendingQueue = tracks to index
+            pendingQueue = PendingQueue(tracks, index, playlistName)
             connect()
             return
         }
@@ -325,7 +329,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val queueOrderChanged = rebuildQueue || previous.index != index ||
             previous.repeat != player.repeatMode || previous.shuffle != player.shuffleModeEnabled
         mutableState.value = previous.copy(
-            queue = queue, index = index,
+            queue = queue, index = index, playlistName = player.currentMediaItem?.playlistName(),
             upNextIndices = if (!queueOrderChanged) previous.upNextIndices else buildList {
                 var next = player.nextMediaItemIndex
                 while (next != C.INDEX_UNSET && next != index && size < queue.size) {

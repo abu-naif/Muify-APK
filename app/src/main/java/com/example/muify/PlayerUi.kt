@@ -118,10 +118,13 @@ fun MiniPlayer(
                     contentScale = ContentScale.Crop)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, color = playerText, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.error ?: if (state.buffering) "Buffering…" else track.artist,
-                        color = playerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    MarqueeText(track.title, color = playerText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val status = state.error ?: if (state.buffering) "Buffering…" else null
+                    if (status == null) {
+                        MarqueeText(track.artist, color = playerMuted, fontSize = 12.sp)
+                    } else {
+                        Text(status, color = playerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             IconButton(
@@ -401,7 +404,7 @@ fun ExpandedPlayer(
                 .then(sheetDrag)
         ) {
             var menuOpen by remember { mutableStateOf(false) }
-            val sourceName = track.album.ifBlank { "Your queue" }
+            val sourceName = state.playlistName ?: track.album.ifBlank { "Your queue" }
             val saveLabel = when {
                 state.savingId == track.id -> "Saving"
                 track.id in state.savedIds -> "Saved on this device"
@@ -436,8 +439,7 @@ fun ExpandedPlayer(
                         ) {
                             Text("PLAYING FROM", color = playerMuted, fontSize = 11.sp,
                                 letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium)
-                            Text(sourceName, color = playerText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            MarqueeText(sourceName, color = playerText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Box(Modifier.align(Alignment.CenterEnd)) {
                             IconButton(onClick = { menuOpen = true }) {
@@ -473,9 +475,8 @@ fun ExpandedPlayer(
                     Spacer(Modifier.height(titleGap))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, color = playerText, fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist, color = playerMuted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            MarqueeText(track.title, color = playerText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            MarqueeText(track.artist, color = playerMuted, fontSize = 15.sp)
                         }
                         IconButton(onClick = onFavourite, enabled = !state.favouriteBusy) {
                             Icon(
@@ -660,13 +661,11 @@ private fun PlayerBottomCard(
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             queued.title, color = playerText, fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold, maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             queued.artist + if (queued.duration > 0L) " · " + formatPlaybackTime(queued.duration) else "",
-                                            color = playerMuted, fontSize = 13.sp,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            color = playerMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Text("⋯", color = Color(0xFFC8BDC4), fontSize = 18.sp)
@@ -805,10 +804,8 @@ private fun PlaybackSeekBar(
                 val current = sample.value
                 val played = playedFraction(current, dragFraction.value)
                 val y = size.height / 2f
-                // The expanded player (light thumb, not hairline) uses a slightly
-                // taller track. Inset is half the stroke so the round cap's outer
-                // edge lines up with the song title. Hairline bars stay thin.
-                val stroke = if (hairline) 2.dp.toPx() else if (lightThumb) 5.dp.toPx() else 3.dp.toPx()
+                // Inset the rounded caps by half a stroke so they stay within the bar bounds.
+                val stroke = if (hairline) 2.dp.toPx() else 3.dp.toPx()
                 val inset = if (hairline) 0f else if (besideTimes) 4.dp.toPx() else stroke / 2f
                 val travel = (size.width - inset * 2).coerceAtLeast(0f)
                 val end = inset + travel
@@ -822,7 +819,7 @@ private fun PlaybackSeekBar(
                 if (!hairline) {
                     val knob = if (lightThumb) Color.White else playerAccent
                     if (!lightThumb) drawCircle(playerAccent.copy(alpha = 0.22f), radius = 10.dp.toPx(), center = Offset(playedX, y))
-                    drawCircle(knob, radius = if (lightThumb) 8.dp.toPx() else 6.dp.toPx(), center = Offset(playedX, y))
+                    drawCircle(knob, radius = if (lightThumb) 4.dp.toPx() else 6.dp.toPx(), center = Offset(playedX, y))
                 }
             }
             Layout(

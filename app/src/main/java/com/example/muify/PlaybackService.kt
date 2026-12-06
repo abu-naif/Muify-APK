@@ -20,7 +20,6 @@ import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -56,6 +55,7 @@ class PlaybackService : MediaSessionService() {
     private var streamCache: SimpleCache? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var historyJob: Job? = null
+    private var historyTrackId: String? = null
     private var watchJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchingId: String? = null
@@ -64,6 +64,7 @@ class PlaybackService : MediaSessionService() {
     private var finishedId: String? = null
     private var restoring = false
     private var recommendations: RecommendationController? = null
+    private var hybridPlayback: HybridPlaybackCoordinator? = null
     private var listenGeneration = 0
     @Volatile private var listenedSeconds = 0.0
     private val evictor = PinnedLeastRecentlyUsedEvictor(512L * 1024 * 1024)
@@ -84,6 +85,15 @@ class PlaybackService : MediaSessionService() {
         )
         streamCache = cache
         val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(repository.client))
+            .setTransferListener(object : androidx.media3.datasource.TransferListener {
+                override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, spec: DataSpec, network: Boolean) {}
+                override fun onTransferStart(source: androidx.media3.datasource.DataSource, spec: DataSpec, network: Boolean) {}
+                override fun onTransferEnd(source: androidx.media3.datasource.DataSource, spec: DataSpec, network: Boolean) {}
+                override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, spec: DataSpec,
+                    network: Boolean, bytes: Int) {
+                    if (network) hybridPlayback?.permanentBytes(bytes)
+                }
+            })
         val resolving = ResolvingDataSource.Factory(upstream) { spec ->
             if (spec.uri.scheme != "muify") spec else if (spec.uri.host == "pending") {
                 throw java.io.IOException("This song is still being prepared.")
@@ -101,18 +111,29 @@ class PlaybackService : MediaSessionService() {
             .setCache(cache)
             .setUpstreamDataSourceFactory(resolving)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val normal = DefaultMediaSourceFactory(cached)
+        val factory = object : androidx.media3.exoplayer.source.MediaSource.Factory by normal {
+            override fun createMediaSource(mediaItem: MediaItem): androidx.media3.exoplayer.source.MediaSource {
+                val uri = mediaItem.localConfiguration?.uri
+                val source = uri?.let { hybridPlayback?.sourceFactory(it) }
+                return if (source == null) normal.createMediaSource(mediaItem)
+                else DefaultMediaSourceFactory(source).createMediaSource(mediaItem)
+            }
+        }
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cached))
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(30_000, 120_000, 1_000, 2_000)
-                    .build()
-            )
+            .setMediaSourceFactory(factory)
+            .setLoadControl(NativeStartupLoadControl())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        val hybrid = HybridPlaybackCoordinator(repository, scope, File(cacheDir, "hybrid"),
+            PlaybackAudioResolvers.fromBuildConfig(),
+            packageName.endsWith(".benchmark") || applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) { id ->
+            if (historyTrackId != id) startHistory(player, id)
+        }
+        hybridPlayback = hybrid
         recommendations = RecommendationController(
             player,
             scope,
@@ -124,11 +145,24 @@ class PlaybackService : MediaSessionService() {
                 cacheWhole(id)
                 startHistory(player, id)
                 pinAround(player)
-            }
+            },
+            prepareHybrid = { hybrid.prepare(player, it) }
         )
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) = hybrid.decoder()
+
+            override fun onAudioUnderrun(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) = hybrid.underrun()
+        })
         player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && !hybrid.installing) hybrid.seek(newPosition.positionMs)
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (recommendations?.applying == true) return
+                hybrid.retain(player, mediaItem?.localConfiguration?.uri)
+                if (recommendations?.applying == true || hybrid.installing) return
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) hybrid.trackChanged(mediaItem)
                 val heard = listenedSeconds
                 recommendations?.onTransition(reason, heard)
                 prefetchingId = null
@@ -145,7 +179,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                if (recommendations?.applying == true || restoring) return
+                if (recommendations?.applying == true || restoring || hybrid.installing) return
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                     recommendations?.abandonInFlight()
                     recommendations?.onPlaylistChanged()
@@ -161,6 +195,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                hybrid.onError(player)
                 recommendations?.onPlayerError()
             }
         })
@@ -219,6 +254,7 @@ class PlaybackService : MediaSessionService() {
             var savedPosition = Long.MIN_VALUE
             var savedIndex = -2
             while (isActive) {
+                hybrid.updateBuffer(player)
                 recommendations?.tick(player.duration)
                 maybePrefetch(player)
                 val index = player.currentMediaItemIndex
@@ -319,6 +355,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun startHistory(player: Player, id: String) {
+        historyTrackId = id
         if (id.isBlank() || id.startsWith("pending:")) return
         historyJob?.cancel()
         listenGeneration++
@@ -374,6 +411,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        hybridPlayback?.releaseActive()
+        hybridPlayback?.trackChanged(null)
+        hybridPlayback = null
         recommendations?.close()
         recommendations = null
         watchJob?.cancel()

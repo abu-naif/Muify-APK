@@ -46,6 +46,7 @@ fun LibraryScreen(
     model: LibraryViewModel,
     loader: ImageLoader,
     onPlay: (List<HomeTrack>, Int) -> Unit,
+    onPlayFromPlaylist: (List<HomeTrack>, Int, String) -> Unit = { tracks, index, _ -> onPlay(tracks, index) },
     onLibraryChanged: () -> Unit,
     onTracks: (List<HomeTrack>) -> Unit,
     onSearch: () -> Unit = {},
@@ -145,7 +146,9 @@ fun LibraryScreen(
                     item(key = "opened-empty") { Text("No songs in this list yet.", color = mist) }
                 }
                 itemsIndexed(opened, key = { _, track -> "opened:${track.id}" }) { index, track ->
-                    LibraryTrackRow(track, loader, onPlay = { onPlay(opened, index) }) {
+                    LibraryTrackRow(track, loader, onPlay = {
+                        state.openedTitle?.let { onPlayFromPlaylist(opened, index, it) } ?: onPlay(opened, index)
+                    }) {
                         model.toggleFavourite(track.id, onLibraryChanged)
                     }
                 }

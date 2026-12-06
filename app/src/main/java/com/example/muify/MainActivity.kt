@@ -438,6 +438,7 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                         model = libraryModel,
                         loader = playerModel.imageLoader,
                         onPlay = playerModel::play,
+                        onPlayFromPlaylist = playerModel::playFromPlaylist,
                         onLibraryChanged = homeModel::refresh,
                         onTracks = playerModel::syncFavourites,
                         onSearch = openSearch,
