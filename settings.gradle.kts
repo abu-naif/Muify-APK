@@ -19,6 +19,12 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io") {
+            content {
+                includeGroupByRegex("com\\.github\\.[Tt]eam[Nn]ew[Pp]ipe.*")
+                includeGroup("com.github.spotbugs")
+            }
+        }
     }
 }
 

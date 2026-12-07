@@ -9,7 +9,10 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 
 internal const val SERVER_CONTINUATION_BUFFER_MS = 5_000L
 
-internal class NativeStartupGate(private val onReady: (String) -> Unit) {
+internal class NativeStartupGate(
+    val targetMs: Long = NATIVE_STARTUP_BUFFER_MS,
+    private val onReady: (String) -> Unit
+) {
     var opened = false
         private set
 
@@ -21,10 +24,13 @@ internal class NativeStartupGate(private val onReady: (String) -> Unit) {
 }
 
 @UnstableApi
-internal class NativeStartupLoadControl : DefaultLoadControl(
+internal class NativeStartupLoadControl(
+    minBufferMs: Int = 30_000,
+    maxBufferMs: Int = 120_000
+) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
-    30_000, 120_000, 1_000, 2_000,
-    DEFAULT_TARGET_BUFFER_BYTES, DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
+    minBufferMs, maxBufferMs, 1_000, 2_000,
+    DEFAULT_TARGET_BUFFER_BYTES, minBufferMs < 30_000 || DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
     DEFAULT_BACK_BUFFER_DURATION_MS, DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME
 ) {
     private val period = Timeline.Period()
@@ -32,8 +38,8 @@ internal class NativeStartupLoadControl : DefaultLoadControl(
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val gate = gate(parameters)
-        if (gate == null || gate.opened || parameters.rebuffering) return super.shouldStartPlayback(parameters)
-        if (!nativeStartupReady(parameters.bufferedDurationUs, period.durationUs, parameters.playbackPositionUs)) {
+        if (gate == null || gate.opened) return super.shouldStartPlayback(parameters)
+        if (!nativeStartupReady(parameters.bufferedDurationUs, period.durationUs, parameters.playbackPositionUs, gate.targetMs)) {
             return false
         }
         gate.open(parameters.bufferedDurationUs)
@@ -42,7 +48,7 @@ internal class NativeStartupLoadControl : DefaultLoadControl(
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         val gate = gate(parameters)
-        if (gate != null && !gate.opened && parameters.bufferedDurationUs < NATIVE_STARTUP_BUFFER_MS * 1_000) {
+        if (gate != null && !gate.opened && parameters.bufferedDurationUs < gate.targetMs * 1_000) {
             return true
         }
         return super.shouldContinueLoading(parameters)
@@ -57,8 +63,8 @@ internal class NativeStartupLoadControl : DefaultLoadControl(
     }
 }
 
-internal fun nativeStartupReady(bufferUs: Long, durationUs: Long, positionUs: Long): Boolean {
-    val threshold = NATIVE_STARTUP_BUFFER_MS * 1_000
+internal fun nativeStartupReady(bufferUs: Long, durationUs: Long, positionUs: Long, targetMs: Long = NATIVE_STARTUP_BUFFER_MS): Boolean {
+    val threshold = targetMs * 1_000
     val remaining = if (durationUs > 0) durationUs - positionUs.coerceAtLeast(0) else C.TIME_UNSET
     return bufferUs >= threshold || (remaining in 1 until threshold && bufferUs >= remaining)
 }

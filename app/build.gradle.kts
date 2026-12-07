@@ -76,6 +76,12 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("phoneOnly") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".phoneonly"
+            matchingFallbacks += "debug"
+            buildConfigField("String", "NATIVE_DIRECT_CONFIGURATION", configString(publicDirectConfiguration()))
+        }
         create("benchmark") {
             initWith(getByName("release"))
             isDebuggable = false
@@ -91,6 +97,7 @@ android {
         }
     }
     testBuildType = providers.gradleProperty("muify.testBuildType").getOrElse("debug")
+    sourceSets.getByName("phoneOnly").manifest.srcFile("src/experiment/AndroidManifest.xml")
     sourceSets.getByName("androidTest").assets.srcDir("src/test/resources/native-audio")
 
     buildFeatures {
@@ -99,6 +106,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -118,6 +126,8 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.okhttp)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(libs.coil.compose)
     implementation(libs.serialization.json)
     implementation(libs.lifecycle.viewmodel.compose)

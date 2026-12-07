@@ -7,6 +7,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSource
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.preload.PreloadMediaSource
+import androidx.media3.exoplayer.upstream.Allocator
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -15,247 +18,328 @@ import kotlinx.serialization.json.JsonObject
 
 @UnstableApi
 internal class HybridPlaybackCoordinator(
+    private val context: android.content.Context,
     private val repository: HomeRepository,
     private val scope: CoroutineScope,
     private val directory: File,
-    private val audioResolvers: PlaybackAudioResolvers,
+    allocator: Allocator,
+    private val cacheSource: (String) -> DataSource.Factory?,
+    private val serverSource: (String) -> DataSource.Factory,
     private val diagnosticsEnabled: Boolean,
-    private val started: (String) -> Unit
+    private val started: (String?) -> Unit
 ) {
     private enum class State { BUFFERING, VERIFYING, PREBUFFERING, SERVER_ONLY, FALLBACK, RELEASED }
     private class Session(
         val id: String, val trackId: String, val bytes: HybridBytes, val uri: Uri,
-        val diagnostics: HybridDiagnostics, val native: NativeAudioResolver.ResolvedAudio?
+        val diagnostics: HybridDiagnostics
     ) {
         var state = State.BUFFERING
         var monitor: Job? = null
         var heartbeat: Job? = null
-        var fallback: Job? = null
     }
 
     private val api = HybridPlaybackApi(repository)
     private val cleanup = CoroutineScope(Dispatchers.IO)
     @Volatile private var active: Session? = null
-    private var unsupportedUntil = 0L
     private var trace: HybridDiagnostics? = null
+    private var traceItem: MediaItem? = null
     var installing = false
         private set
 
-    fun sourceFactory(uri: Uri): DataSource.Factory? =
-        active?.takeIf { it.uri == uri }?.let { session -> DataSource.Factory { HybridDataSource(session.bytes) } }
+    fun preloadedSource(uri: Uri): MediaSource? =
+        currentWinner?.takeIf { it.uri == uri }?.preloaded
 
-    suspend fun prepare(player: ExoPlayer, item: MediaItem): Boolean {
+    private data class Candidate(
+        val name: String, val track: String?, val uri: Uri,
+        val factory: DataSource.Factory, val session: Session? = null,
+        val directAudio: HybridRepresentation? = null,
+        val preloaded: PreloadMediaSource? = null
+    )
+
+    private val probe = PlaybackRace(context, allocator)
+    private var currentWinner: Candidate? = null
+    private var restoreItem: MediaItem? = null
+    private var failedItem: MediaItem? = null
+    private var winnerStopped = false
+
+    fun allowRetry(item: MediaItem?): Boolean {
+        if (item == null || item != failedItem) return false
+        failedItem = null
+        beginTrace(item, System.nanoTime())
+        return true
+    }
+
+    suspend fun prepare(player: ExoPlayer, item: MediaItem): Boolean = supervisorScope {
         val video = item.catalogVideoId()
-        val d = trace?.takeIf { it.videoId == video && it.mode == "HYBRID_PREPARING" }
-            ?: beginTrace(item)!!
-        if (SystemClock.elapsedRealtime() < unsupportedUntil) return unavailable(d, "backend_unsupported_cached")
+        if (player.currentMediaItem != item || video.length != 11) return@supervisorScope false
+        if (failedItem == item) return@supervisorScope true
+        val d = trace?.takeIf { traceItem == item } ?: beginTrace(item) ?: return@supervisorScope false
+        val position = player.currentPosition.coerceAtLeast(0)
+        val created = mutableListOf<Session>()
+        val preparedSources = mutableListOf<PreloadMediaSource>()
+        var committed: Candidate? = null
+        var lease: String? = null
+        var legacyServer = false
+        val finished = kotlinx.coroutines.channels.Channel<Candidate?>(3)
         val formats = withContext(Dispatchers.Default) {
             val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
             mapOf("m4a/aac" to "audio/mp4a-latm", "webm/opus" to "audio/opus")
-                .filterValues { mime -> decoders.any { codec -> codec.supportedTypes.any { it.equals(mime, true) } } }
-                .keys
+                .filterValues { mime -> decoders.any { codec -> codec.supportedTypes.any { it.equals(mime, true) } } }.keys
         }
-        if (formats.isEmpty()) return unavailable(d, "unsupported_codec")
         val requestId = UUID.randomUUID()
-        var lease: String? = null
-        try {
-            var resolver = if ("m4a/aac" in formats) audioResolvers.resolver(api.upstreamClient,
-                { d.nativeMetadataRequests.incrementAndGet() }, d::event) else null
-            val mode = if (resolver == null) PlaybackAudioResolvers.Mode.SERVER_RESOLVED else audioResolvers.selected
-            d.event("AUDIO_RESOLVER_SELECTED", "requested=${audioResolvers.requested} selected=$mode " +
-                "directConfigured=${audioResolvers.selected == PlaybackAudioResolvers.Mode.NATIVE_DIRECT}")
-            val fallbackReason = audioResolvers.fallbackReason ?: if (resolver == null &&
-                audioResolvers.selected != PlaybackAudioResolvers.Mode.SERVER_RESOLVED) "aac_decoder_unavailable" else null
-            fallbackReason?.let { d.event("NATIVE_RESOLVER_FALLBACK", "reason=$it") }
-            d.event("HYBRID_PREPARE_REQUEST", "protocol=${if (resolver == null) 1 else 2}")
-            var status = try {
-                api.prepare(video, formats.toList(), requestId, resolver != null)
-            } catch (error: IOException) {
-                if (error is HomeApiException) {
-                    if (resolver == null || error.status !in listOf(400, 422)) throw error
-                    d.event("NATIVE_RESOLVER_FALLBACK", "reason=protocol_v2_http_${error.status}")
-                    resolver = null
-                    api.prepare(video, formats.toList(), UUID.randomUUID())
-                } else {
-                    api.prepare(video, formats.toList(), requestId, resolver != null)
+        fun uri() = Uri.parse("muify://race/${UUID.randomUUID()}")
+        suspend fun verify(candidate: Candidate): Candidate? {
+            val sourceItem = item.buildUpon().setUri(candidate.uri)
+                .setMediaId(candidate.track ?: directMediaId(video))
+                .setTag(NativeStartupGate(RACE_BUFFER_MS) { d.terminal("Playback player reached its startup buffer.") })
+                .build()
+            val source = probe.preload(player, sourceItem, candidate.factory, position, candidate.name, d::terminal)
+            if (source == null) {
+                d.terminal("${candidate.name}: timed out before buffering playable audio.")
+                return null
+            }
+            preparedSources += source
+            return candidate.copy(preloaded = source)
+        }
+
+        fun launchCandidate(name: String, run: suspend () -> Candidate?) = launch {
+            var result: Candidate? = null
+            try {
+                result = run()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val detail = if (error is HomeApiException) "HTTP ${error.status}" else error.javaClass.simpleName
+                d.terminal("$name failed ($detail).")
+            } finally {
+                finished.trySend(result)
+            }
+        }
+
+        val preparation = async {
+            d.terminal("Muify server: requesting playback preparation.")
+            try {
+                api.prepare(video, formats.toList(), requestId).also {
+                    if (it.hybridText("videoId") != video) throw IOException("Playback response video mismatch")
+                    lease = it.hybridText("sessionId")
+                    d.sessionId = lease
                 }
+            } catch (error: HomeApiException) {
+                legacyServer = error.status in setOf(405, 501)
+                throw error
             }
-            if (resolver != null && status.obj("error")?.hybridText("code") == "unsupported_protocol" &&
-                status.hybridText("sessionId") == null) {
-                d.event("NATIVE_RESOLVER_FALLBACK", "reason=unsupported_protocol")
-                resolver = null
-                status = api.prepare(video, formats.toList(), UUID.randomUUID())
-            }
-            lease = status.hybridText("sessionId")
-            d.sessionId = lease
-            d.trackId = status.hybridText("trackId")
-            response(d, status)
-            var interval = 1_000L
-            val deadline = SystemClock.elapsedRealtime() + 90_000
-            suspend fun awaitBackend(): JsonObject {
-                var latest = status
-                while (latest.hybridText("state") == "preparing" ||
-                    (latest.hybridText("state") == "fallback" && latest.obj("permanent")?.hybridText("status") == "pending")) {
-                    val id = lease ?: break
-                    if (SystemClock.elapsedRealtime() >= deadline || player.currentMediaItem != item) break
-                    delay(interval)
-                    interval = (interval + 250).coerceAtMost(3_000)
-                    latest = api.status(id)
-                    response(d, latest)
-                }
-                return latest
-            }
-            val native = if (resolver == null) {
-                status = awaitBackend()
+        }
+        fun hybridCandidate(name: String, track: String, id: String, representation: HybridRepresentation): Candidate {
+            val address = uri()
+            val bytes = HybridBytes(api, id, representation, directory, d)
+            val session = Session(id, track, bytes, address, d)
+            created += session
+            return Candidate(name, track, address, DataSource.Factory { HybridDataSource(bytes) }, session)
+        }
+
+        val local = launchCandidate("Phone cache") {
+            d.terminal("Phone cache: checking for a complete local copy.")
+            val track = item.libraryId()
+            val factory = track?.let { withContext(Dispatchers.IO) { cacheSource(it) } }
+            if (track == null || factory == null) {
+                d.terminal("Phone cache skipped: no complete copy. A partial entry needs a verified continuation.")
                 null
-            } else {
-                when (val result = resolver.race(video, status, System::currentTimeMillis, ::awaitBackend)) {
-                    is NativeAudioResolver.Selection.Native -> result.audio.also {
-                        d.nativeExtraction = true
-                        d.event("NATIVE_RESOLVER_WON", "resolver=$mode formatId=${it.formatId}")
-                    }
-                    is NativeAudioResolver.Selection.Server -> {
-                        status = result.value
-                        d.event("SERVER_RESOLVER_WON", "requestedResolver=$mode")
-                        null
-                    }
+            } else verify(Candidate("Phone cache", track, uri(), factory))
+        }
+        val server = launchCandidate("Muify server") {
+            var status = preparation.await()
+            var temporaryTried = false
+            var originalTried = false
+            var interval = 500L
+            while (isActive) {
+                val track = status.hybridText("trackId") ?: throw IOException("Missing track ID")
+                if (status.obj("permanent")?.hybridText("status") == "ready") {
+                    d.terminal("Muify server: opening permanent audio.")
+                    return@launchCandidate verify(Candidate("Muify server", track, uri(), serverSource(track)))
                 }
-            }
-            if (player.currentMediaItem != item || status.hybridText("videoId") != video) return false
-            val track = status.hybridText("trackId")?.takeIf { it.isNotBlank() } ?: return false
-            if (status.hybridText("state") in listOf("ready", "fallback") &&
-                status.obj("permanent")?.hybridText("status") == "ready") {
-                if (status.hybridText("state") == "ready") {
-                    d.mode = "PERMANENT_SERVER"
-                    d.event("PERMANENT_FILE_ALREADY_READY")
-                }
-                install(player, item, track, Uri.parse(trackCacheKey(track)))
-                return true
-            }
-            if (native == null && status.hybridText("state") != "hybrid") return unavailable(d, reason(status))
-            val id = lease ?: return false
-            val representation = native?.resource ?: HybridRepresentation.parse(status.obj("representation") ?: return false,
-                formats, System.currentTimeMillis())
-            d.representation = representation
-            d.event("HYBRID_AVAILABLE")
-            val original = status.obj("original")
-            if (native == null && original == null) return unavailable(d, "missing_original_status")
-            if (representation.source == null && original?.hybridText("status") != "ready") {
-                unavailable(d, "upstream_url_unavailable")
-                awaitPermanent(player, item, track)
-                return true
-            }
-            val uri = Uri.Builder().scheme("muify").authority("hybrid")
-                .appendPath(id).appendPath(representation.id).build()
-            val current = Session(id, track, HybridBytes(api, id, representation, directory, d), uri, d, native)
-            if (original?.hybridText("status") == "ready") {
-                switch(current, original, 1)
-            }
-            if (player.currentMediaItem != item) {
-                cleanup.launch { current.bytes.close() }
-                return false
-            }
-            releaseActive()
-            active = current
-            lease = null
-            install(player, item, track, uri, nativeStartup = native != null)
-            current.heartbeat = scope.launch {
-                while (isActive) {
-                    delay(30_000)
+                val id = lease
+                val original = status.obj("original")
+                val originalReady = original?.hybridText("status") == "ready"
+                if (id != null && status.hybridText("state") == "hybrid" &&
+                    (!temporaryTried || originalReady && !originalTried)) {
+                    temporaryTried = true
+                    originalTried = originalReady
                     try {
-                        api.heartbeat(id)
-                    } catch (error: HomeApiException) {
-                        if (error.status in listOf(401, 403, 404, 410)) {
-                            fallback(player, current)
-                            return@launch
+                        val json = status.obj("representation") ?: throw IOException("Missing temporary representation")
+                        val representation = HybridRepresentation.parse(json, formats, System.currentTimeMillis())
+                        if (representation.source != null || originalReady) {
+                            d.terminal("Muify server: opening ${if (originalReady) "the verified original" else "a temporary stream"}.")
+                            val candidate = hybridCandidate("Muify server", track, id, representation)
+                            if (!originalReady || switch(checkNotNull(candidate.session), checkNotNull(original), 1)) {
+                                verify(candidate)?.let { return@launchCandidate it }
+                            }
                         }
-                    } catch (_: IOException) {
-                        // The next heartbeat can renew a lease after a transient connection loss.
+                    } catch (error: IOException) {
+                        d.terminal("Muify server: temporary source failed. Waiting for another server source.")
                     }
                 }
-            }
-            if (current.state != State.SERVER_ONLY) {
-                current.monitor = scope.launch {
-                    var intervalMs = 1_000L
-                    val deadlineMs = SystemClock.elapsedRealtime() + 180_000
-                    while (isActive && active === current) {
-                        if (SystemClock.elapsedRealtime() >= deadlineMs) {
-                            fallback(player, current)
-                            return@launch
-                        }
-                        try {
-                            val latest = api.status(id)
-                            response(d, latest, false)
-                            val originalStatus = latest.obj("original")
-                            when {
-                                originalStatus?.hybridText("status") == "ready" -> {
-                                    val canonical = nativeCanonical(current, latest, formats)
-                                    val anchorUs = if (current.native == null) null else
-                                        player.bufferedPosition.coerceAtLeast(player.currentPosition).coerceAtLeast(0) * 1_000
-                                    if (switch(current, originalStatus, 4, canonical, anchorUs)) return@launch
-                                }
-                                (current.native != null && latest.obj("permanent")?.hybridText("status") == "ready" &&
-                                    originalStatus == null) || latest.hybridText("state") in listOf("failed", "fallback") ||
-                                    originalStatus?.hybridText("status") == "failed" -> {
-                                    fallback(player, current)
-                                    return@launch
-                                }
-                            }
-                        } catch (error: HomeApiException) {
-                            if (error.status in listOf(401, 403, 404, 410)) {
-                                fallback(player, current)
-                                return@launch
-                            }
-                        } catch (error: IOException) {
-                            if (error.message == "native_representation_mismatch") {
-                                d.fallbackReason = "native_representation_mismatch"
-                                d.event("NATIVE_REPRESENTATION_MISMATCH")
-                                fallback(player, current)
-                                return@launch
-                            }
-                            if (current.state == State.VERIFYING || current.state == State.PREBUFFERING) {
-                                fallback(player, current)
-                                return@launch
-                            }
-                        }
-                        delay(intervalMs)
-                        intervalMs = (intervalMs + 250).coerceAtMost(3_000)
-                    }
+                if (id == null || status.hybridText("state") == "failed" ||
+                    status.obj("permanent")?.hybridText("status") == "failed" && temporaryTried) {
+                    d.terminal("Muify server failed: ${reason(status)}.")
+                    return@launchCandidate null
                 }
+                delay(interval)
+                interval = (interval + 250).coerceAtMost(2_500)
+                status = api.status(id)
+                if (status.hybridText("videoId") != video) throw IOException("Playback response video mismatch")
             }
-            return true
-        } catch (error: HomeApiException) {
-            if (error.status in listOf(404, 405, 501) && lease == null) {
-                unsupportedUntil = SystemClock.elapsedRealtime() + 60 * 60_000
-                android.util.Log.i("MuifyPlayback", "Hybrid prepare unavailable (HTTP ${error.status}); using permanent playback")
+            null
+        }
+        val newPipe = launchCandidate("NewPipe") {
+            if (formats.isEmpty()) {
+                d.terminal("NewPipe skipped: no compatible AAC or Opus decoder.")
+                return@launchCandidate null
             }
-            return unavailable(d, "http_${error.status}")
-        } catch (error: IOException) {
-            return unavailable(d, failureCode(error))
+            d.terminal("NewPipe: looking up direct audio alongside Muify server preparation.")
+            repeat(2) { index ->
+                val attemptNumber = index + 1
+                val candidate = try {
+                    val audio = withTimeoutOrNull(20_000) {
+                        val candidates = NewPipeAudioResolver.lookup(video, formats)
+                        d.terminal("NewPipe attempt $attemptNumber: found ${candidates.size} compatible URLs. Checking byte zero.")
+                        NewPipeAudioResolver.verify(candidates)
+                    }
+                    if (audio == null) {
+                        d.terminal("NewPipe attempt $attemptNumber: no direct audio source passed the range check in time.")
+                        null
+                    } else {
+                        verify(Candidate("NewPipe", item.libraryId(), uri(),
+                            NewPipeAudioResolver.source(audio, d::terminal), directAudio = audio.resource))
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: LinkageError) {
+                    val type = error.javaClass.simpleName
+                    val missingClass = error.message?.let { missingClassPattern.find(it)?.groupValues?.get(1) }
+                    val detail = missingClass?.let { "$type: $it" } ?: type
+                    d.terminal("NewPipe could not load a runtime component ($detail). Other sources can continue.")
+                    android.util.Log.e("MuifyPlayback", "NewPipe runtime failure: $detail")
+                    return@launchCandidate null
+                } catch (error: Exception) {
+                    d.terminal("NewPipe attempt $attemptNumber failed. ${NewPipeAudioResolver.failureDetail(error)}")
+                    null
+                }
+                if (candidate != null) return@launchCandidate candidate
+                currentCoroutineContext().ensureActive()
+                if (index == 0) d.terminal("NewPipe: retrying once. The other sources are still in the race.")
+            }
+            null
+        }
+        val jobs = listOf(local, server, newPipe)
+        try {
+            val winner = withTimeoutOrNull(90_000) {
+                repeat(jobs.size) {
+                    val candidate = finished.receive()
+                    if (candidate != null) return@withTimeoutOrNull candidate
+                }
+                null
+            }
+            if (winner == null || player.currentMediaItem != item) {
+                if (player.currentMediaItem == item) {
+                    failedItem = item
+                    d.terminal("No candidate reached the playback threshold. Retry to start a new attempt.")
+                }
+                return@supervisorScope !legacyServer
+            }
+            committed = winner
+            currentWinner = winner
+            winnerStopped = false
+            restoreItem = item
+            active = winner.session
+            winner.session?.let {
+                d.representation = it.bytes.representation
+                monitorWinner(player, it)
+            }
+            winner.directAudio?.let {
+                d.representation = it
+                d.nativeExtraction = true
+                d.mode = "NEWPIPE_DIRECT"
+            }
+            d.terminal("Winner: ${winner.name}. Starting playback from its preloaded audio.")
+            install(player, checkNotNull(winner.preloaded).mediaItem, winner.track, position)
+            true
         } finally {
-            lease?.let { id -> cleanup.launch { runCatching { api.release(id) } } }
+            jobs.forEach { it.cancel() }
+            preparation.cancel()
+            for (source in preparedSources) {
+                if (source !== committed?.preloaded) source.releasePreloadMediaSource()
+            }
+            val discardedSessions = created.filter { it !== committed?.session }
+            val discardedLease = lease?.takeIf { it != committed?.session?.id }
+            if (discardedSessions.isNotEmpty() || discardedLease != null) cleanup.launch {
+                discardedSessions.forEach { it.bytes.close() }
+                discardedLease?.let { runCatching { api.release(it) } }
+            }
         }
     }
 
-    private fun nativeCanonical(session: Session, payload: JsonObject, formats: Set<String>): HybridRepresentation {
-        val native = session.native ?: return session.bytes.representation
-        val json = payload.obj("representation") ?: throw IOException("native_representation_mismatch")
-        return try {
-            native.canonicalResource(NativeAudioResolver.ResolvedAudio(
-                payload.hybridText("videoId").orEmpty(), json.hybridText("formatId").orEmpty(),
-                json.hybridText("container").orEmpty(), json.hybridText("codec").orEmpty(),
-                HybridRepresentation.parse(json, formats, System.currentTimeMillis()), 0,
-                characteristics = json.obj("audioCharacteristics")?.let(::nativeAudioCharacteristics)))
-        } catch (_: IOException) {
-            throw IOException("native_representation_mismatch")
+    private fun monitorWinner(player: ExoPlayer, session: Session) {
+        session.heartbeat = scope.launch {
+            while (isActive && active === session) {
+                delay(30_000)
+                try {
+                    api.heartbeat(session.id)
+                } catch (error: HomeApiException) {
+                    if (error.status in setOf(401, 403, 404, 410)) {
+                        stopWinner(player, session, "Muify ended authorization (HTTP ${error.status}).")
+                        return@launch
+                    }
+                } catch (_: IOException) {
+                    // A temporary connection failure can recover on the next renewal.
+                }
+            }
+        }
+        if (session.state == State.SERVER_ONLY) return
+        session.monitor = scope.launch {
+            val deadline = SystemClock.elapsedRealtime() + 180_000
+            while (isActive && active === session && SystemClock.elapsedRealtime() < deadline) {
+                try {
+                    val status = api.status(session.id)
+                    if (status.hybridText("videoId") != session.diagnostics.videoId) throw IOException("Session video mismatch")
+                    val original = status.obj("original")
+                    if (original?.hybridText("status") == "ready") {
+                        if (switch(session, original, 4)) {
+                            session.diagnostics.terminal("Verified the same original bytes and switched the delivery host as required by Muify’s playback contract.")
+                            return@launch
+                        }
+                    } else if (status.hybridText("state") in setOf("failed", "fallback") ||
+                        original?.hybridText("status") == "failed") {
+                        stopWinner(player, session, "Muify could not verify a continuation of the original stream.")
+                        return@launch
+                    }
+                } catch (error: IOException) {
+                    if (error is HomeApiException && error.status !in setOf(401, 403, 404, 410)) {
+                        delay(1_000)
+                        continue
+                    }
+                    stopWinner(player, session, "Verification or stream authorization failed.")
+                    return@launch
+                }
+                delay(1_000)
+            }
+            if (active === session) stopWinner(player, session, "Verification of the original stream timed out.")
         }
     }
 
-    private suspend fun switch(
-        session: Session, original: JsonObject, blocks: Int,
-        canonical: HybridRepresentation = session.bytes.representation,
-        continuationAnchorUs: Long? = null
-    ): Boolean {
+    private fun stopWinner(player: ExoPlayer, session: Session, reason: String) {
+        if (active !== session) return
+        winnerStopped = true
+        if (player.currentMediaItem?.localConfiguration?.uri == session.uri) {
+            player.pause()
+            player.stop()
+        }
+        session.diagnostics.terminal("$reason Retry to start a new attempt.")
+        session.bytes.close()
+        session.heartbeat?.cancel()
+        cleanup.launch { runCatching { api.release(session.id) } }
+    }
+
+    private suspend fun switch(session: Session, original: JsonObject, blocks: Int): Boolean {
         session.state = State.VERIFYING
         session.diagnostics.event("SERVER_ORIGINAL_READY")
         val manifest = api.manifest(session.id, original.hybridText("manifestUrl") ?: throw IOException("Missing manifest"))
@@ -263,11 +347,10 @@ internal class HybridPlaybackCoordinator(
         val path = original.hybridText("streamUrl") ?: throw IOException("Missing original stream")
         session.state = State.PREBUFFERING
         val committed = runInterruptible(Dispatchers.IO) {
-            session.bytes.handoff(path, HybridManifest.parse(manifest, canonical,
-                original.hybridText("etag")), blocks, canonical, continuationAnchorUs)
+            session.bytes.handoff(path, HybridManifest.parse(manifest, session.bytes.representation,
+                original.hybridText("etag")), blocks)
         }
         session.state = if (committed) State.SERVER_ONLY else State.BUFFERING
-        if (committed && session.native != null) session.diagnostics.event("NATIVE_REPRESENTATION_MATCH")
         return committed
     }
 
@@ -284,7 +367,8 @@ internal class HybridPlaybackCoordinator(
                     else -> d.mode
                 }
                 d.event("FIRST_AUDIO", "evidence=advancing_playhead initialProvider=${d.initialMode}")
-                if (d.nativeExtraction && d.initialMode == "HYBRID_UPSTREAM") d.event("NATIVE_FIRST_PLAYBACK")
+                d.terminal("Playback started. The playhead is advancing.")
+                if (d.initialMode == "NEWPIPE_DIRECT") d.event("NATIVE_FIRST_PLAYBACK")
             }
             d.positionMs = position
             d.bufferedMs = (player.bufferedPosition - position).coerceAtLeast(0)
@@ -301,63 +385,44 @@ internal class HybridPlaybackCoordinator(
         session.bytes.limitUpstream(player.duration > 0 && buffered >= limit)
     }
 
-    fun onError(player: ExoPlayer) {
-        val session = active ?: return
-        if (player.currentMediaItem?.localConfiguration?.uri != session.uri) return
-        if (session.state != State.SERVER_ONLY) fallback(player, session)
-    }
-
-    private fun fallback(player: ExoPlayer, session: Session) {
-        if (active !== session || session.fallback?.isActive == true) return
-        val item = player.currentMediaItem?.takeIf { it.localConfiguration?.uri == session.uri } ?: return
-        session.state = State.FALLBACK
-        session.diagnostics.let { unavailable(it, it.fallbackReason ?: "hybrid_source_failed") }
-        session.bytes.stopUpstream()
-        session.monitor?.cancel()
-        session.heartbeat?.cancel()
-        session.fallback = scope.launch {
-            try {
-                awaitPermanent(player, item, session.trackId)
-            } catch (_: IOException) {
-                // Retain the existing player error when permanent preparation also fails.
-            } finally {
-                if (active === session) releaseActive()
-            }
+    fun onError(player: ExoPlayer, code: String) {
+        val winner = currentWinner ?: return
+        if (player.currentMediaItem?.localConfiguration?.uri != winner.uri) return
+        trace?.terminal("${winner.name} playback failed ($code). Press Play to retry.")
+        winner.session?.let {
+            it.monitor?.cancel()
+            it.heartbeat?.cancel()
         }
     }
 
-    private suspend fun awaitPermanent(
-        player: ExoPlayer, item: MediaItem, trackId: String
-    ) {
-        val deadline = SystemClock.elapsedRealtime() + 180_000
-        while (player.currentMediaItem == item && SystemClock.elapsedRealtime() < deadline) {
-            when (repository.track(trackId).status) {
-                "ready" -> {
-                    trace?.let { if (it.permanentReadyMs < 0) it.permanentReadyMs = it.elapsed() }
-                    if (player.currentMediaItem == item) install(player, item, trackId,
-                        Uri.parse(trackCacheKey(trackId)))
-                    return
-                }
-                "failed", "cancelled" -> throw IOException("Permanent audio preparation failed")
-            }
-            delay(2_000)
+    fun retryWinner(player: ExoPlayer): Boolean {
+        val winner = currentWinner ?: return false
+        val original = restoreItem ?: return false
+        if ((!winnerStopped && player.playerError == null) ||
+            player.currentMediaItem?.localConfiguration?.uri != winner.uri) return false
+        val index = player.currentMediaItemIndex
+        val pending = original.forPlaybackRace(System.nanoTime())
+        releaseActive()
+        installing = true
+        try {
+            player.replaceMediaItem(index, pending)
+            player.seekToDefaultPosition(index)
+        } finally {
+            installing = false
         }
+        trackChanged(pending)
+        return true
     }
 
     private fun install(
-        player: ExoPlayer, item: MediaItem, track: String, uri: Uri,
-        position: Long = player.currentPosition, play: Boolean = player.playWhenReady,
-        nativeStartup: Boolean = false
+        player: ExoPlayer, replacement: MediaItem, track: String?,
+        position: Long = player.currentPosition, play: Boolean = player.playWhenReady
     ) {
         val index = player.currentMediaItemIndex
         installing = true
         try {
-            val diagnostics = active?.diagnostics
-            val replacement = item.buildUpon().setMediaId(track).setUri(uri)
-                .setTag(if (nativeStartup) NativeStartupGate { diagnostics?.event("STARTUP_BUFFER_10S_READY", it) } else null)
-                .build()
             player.replaceMediaItem(index, replacement)
-            if (position > 0) player.seekTo(index, position)
+            player.seekTo(index, position.coerceAtLeast(0))
             player.prepare()
             player.playWhenReady = play
             started(track)
@@ -367,18 +432,18 @@ internal class HybridPlaybackCoordinator(
     }
 
     fun retain(player: ExoPlayer, uri: Uri?) {
-        val session = active ?: return
-        if (session.uri == uri) return
+        val winner = currentWinner ?: return
+        if (winner.uri == uri) return
+        val original = restoreItem
         releaseActive()
+        if (original == null) return
         scope.launch {
             installing = true
             try {
                 for (index in 0 until player.mediaItemCount) {
-                    val item = player.getMediaItemAt(index)
-                    if (item.localConfiguration?.uri != session.uri) continue
-                    val video = item.catalogVideoId()
-                    player.replaceMediaItem(index, item.buildUpon().setMediaId("pending:$video")
-                        .setUri(Uri.Builder().scheme("muify").authority("pending").appendPath(video).build()).build())
+                    if (player.getMediaItemAt(index).localConfiguration?.uri == winner.uri) {
+                        player.replaceMediaItem(index, original.forPlaybackRace(0))
+                    }
                 }
             } finally {
                 installing = false
@@ -387,30 +452,35 @@ internal class HybridPlaybackCoordinator(
     }
 
     fun releaseActive() {
+        currentWinner?.preloaded?.releasePreloadMediaSource()
+        currentWinner = null
+        restoreItem = null
         val session = active ?: return
         active = null
         session.state = State.RELEASED
         session.monitor?.cancel()
         session.heartbeat?.cancel()
-        session.fallback?.cancel()
         cleanup.launch {
             session.bytes.close()
-            val released = runCatching { api.release(session.id) }.isSuccess
-            session.diagnostics.event("SESSION_RELEASED", "acknowledged=$released")
+            runCatching { api.release(session.id) }
         }
     }
 
     fun trackChanged(item: MediaItem?) {
         if (installing) return
-        if (item?.isPendingTrack() == true && trace?.videoId == item.catalogVideoId() &&
-            trace?.mode == "HYBRID_PREPARING") return
+        if (item == traceItem) return
+        failedItem = null
         beginTrace(item)
     }
 
-    private fun beginTrace(item: MediaItem?): HybridDiagnostics? {
+    private fun beginTrace(item: MediaItem?, retryAt: Long? = null): HybridDiagnostics? {
         trace?.summary()
+        traceItem = item
+        val tappedAt = item?.mediaMetadata?.extras?.getLong(PLAYBACK_TAP_TIME) ?: 0
+        val attempt = PlaybackTerminal.begin(retryAt ?: tappedAt.takeIf { it > 0 } ?: System.nanoTime())
         trace = item?.takeIf { it.isMuifyTrack() }?.let {
-            HybridDiagnostics(diagnosticsEnabled, it.catalogVideoId()).apply {
+            HybridDiagnostics(diagnosticsEnabled, it.catalogVideoId(), attempt).apply {
+                terminal("Playback attempt started.")
                 trackId = it.libraryId()
                 if (!it.isPendingTrack()) mode = "PERMANENT_SERVER"
                 event("PLAY_REQUEST")
@@ -429,35 +499,13 @@ internal class HybridPlaybackCoordinator(
     fun decoder() { trace?.let { it.decoders++ } }
     fun underrun() { trace?.let { it.underruns++ } }
 
-    private fun response(d: HybridDiagnostics, payload: JsonObject, log: Boolean = true) {
-        val original = payload.obj("original")?.hybridText("status")
-        val permanent = payload.obj("permanent")?.hybridText("status")
-        if (original == "ready" && d.originalReadyMs < 0) d.originalReadyMs = d.elapsed()
-        if (permanent == "ready" && d.permanentReadyMs < 0) d.permanentReadyMs = d.elapsed()
-        if (log) d.event("HYBRID_PREPARE_RESPONSE",
-            "http=200 state=${payload.hybridText("state")} original=$original permanent=$permanent reason=${reason(payload)}")
-        if (payload.hybridText("state") == "fallback") unavailable(d, reason(payload))
-    }
-
     private fun reason(payload: JsonObject): String =
         payload.obj("error")?.hybridText("code")?.takeIf { it.matches(Regex("[a-z0-9_]{1,64}")) }
             ?: "backend_returned_${payload.hybridText("state")?.takeIf { it in listOf("ready", "preparing", "hybrid", "fallback", "failed") } ?: "unknown"}"
 
-    private fun unavailable(d: HybridDiagnostics, reason: String): Boolean {
-        if (d.mode != "PERMANENT_FALLBACK") {
-            d.fallbackReason = reason
-            d.event("HYBRID_UNAVAILABLE", "reason=$reason")
-            d.mode = "PERMANENT_FALLBACK"
-            d.event("FALLBACK_ACTIVATED", "reason=$reason")
-        }
-        return false
-    }
-
-    private fun failureCode(error: IOException): String = when (error.message) {
-        "Invalid original audio representation", "Unsupported original audio format" -> "unsupported_representation"
-        "Invalid original audio manifest" -> "invalid_manifest"
-        else -> "hybrid_io_failure"
-    }
-
     private fun JsonObject.obj(name: String): JsonObject? = get(name) as? JsonObject
+
+    private companion object {
+        val missingClassPattern = Regex("""\bL?([a-zA-Z0-9_$]+(?:[./][a-zA-Z0-9_$]+)+);?""")
+    }
 }

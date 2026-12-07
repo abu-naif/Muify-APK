@@ -53,6 +53,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private val favourites = mutableMapOf<String, Boolean>()
+    private val favouriteTrackIds = mutableMapOf<String, String>()
     private data class PendingQueue(val tracks: List<HomeTrack>, val index: Int, val playlistName: String?)
     private var pendingQueue: PendingQueue? = null
     private var pendingSelection: String? = null
@@ -132,7 +133,10 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun playFromPlaylist(tracks: List<HomeTrack>, index: Int, playlistName: String?) {
         pendingClear = false
         if (tracks.isEmpty() || index !in tracks.indices) return
-        val items = tracks.map { it.toPlaybackItem(playlistName) }
+        val tappedAt = System.nanoTime()
+        val items = tracks.mapIndexed { at, track ->
+            track.toPlaybackItem(playlistName).let { if (at == index) it.forPlaybackRace(tappedAt) else it }
+        }
         pendingSelection = items[index].mediaId
         // Show the chosen song on the bar before the session finishes swapping.
         mutableState.value = mutableState.value.copy(
@@ -206,16 +210,13 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val mediaKey = item.mediaId
         val previous = track.favourite
         rememberFavourite(mediaKey, track.id, !previous)
-        showFavourite(index, track, !previous)
+        showFavourite(track, !previous)
         mutableState.value = mutableState.value.copy(favouriteBusy = true, message = null)
         viewModelScope.launch {
             try {
                 val desired = !previous
-                val libraryId: String
-                val known = track.id.isBlank()
-                var already = if (known) null else track.favourite
-                if (known) {
-                    val video = track.videoId.orEmpty().ifBlank { item.catalogVideoId() }
+                val video = track.videoId.orEmpty().ifBlank { item.catalogVideoId() }
+                val libraryId = track.id.takeIf(String::isNotBlank) ?: favouriteTrackIds[video] ?: run {
                     if (video.length != 11) error("This song cannot be saved to favourites yet.")
                     val created = withContext(Dispatchers.IO) {
                         MuifyBackend.repository.importSearchSong(
@@ -230,22 +231,17 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                             )
                         )
                     }
-                    libraryId = created.id
-                    already = created.favourite
-                } else {
-                    libraryId = track.id
+                    created.id.also { favouriteTrackIds[video] = it }
                 }
-                val loved = if (already == desired) desired else {
-                    withContext(Dispatchers.IO) { MuifyBackend.repository.toggleFavourite(libraryId) }
-                }
+                val loved = withContext(Dispatchers.IO) { MuifyBackend.repository.setFavourite(libraryId, desired) }
                 rememberFavourite(mediaKey, libraryId, loved)
-                showFavourite(player.currentMediaItemIndex, track, loved, libraryId)
+                showFavourite(track, loved, libraryId)
                 onUpdated()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 rememberFavourite(mediaKey, track.id, previous)
-                showFavourite(index, track, previous)
+                showFavourite(track, previous)
                 mutableState.value = mutableState.value.copy(
                     message = e.message ?: "Could not update this favourite. Try again."
                 )
@@ -260,12 +256,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         if (libraryId.isNotBlank()) favourites[libraryId] = loved
     }
 
-    private fun showFavourite(index: Int, track: HomeTrack, loved: Boolean, libraryId: String = track.id) {
+    private fun showFavourite(track: HomeTrack, loved: Boolean, libraryId: String = track.id) {
         val state = mutableState.value
-        mutableState.value = state.copy(queue = state.queue.mapIndexed { itemIndex, row ->
-            val sameSong = itemIndex == index ||
-                (libraryId.isNotBlank() && row.id == libraryId) ||
-                (track.videoId.orEmpty().length == 11 && row.videoId == track.videoId && row.id.isBlank() && track.id.isBlank())
+        mutableState.value = state.copy(queue = state.queue.map { row ->
+            val sameSong = (libraryId.isNotBlank() && row.id == libraryId) ||
+                (track.videoId.orEmpty().length == 11 && row.videoId == track.videoId)
             if (sameSong) row.copy(favourite = loved) else row
         })
     }

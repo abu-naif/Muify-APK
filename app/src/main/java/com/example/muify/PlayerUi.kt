@@ -121,7 +121,7 @@ fun MiniPlayer(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     MarqueeText(track.title, color = playerText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    val status = state.error ?: if (state.buffering) "Buffering…" else null
+                    val status = state.error
                     if (status == null) {
                         MarqueeText(track.artist, color = playerMuted, fontSize = 12.sp)
                     } else {
@@ -501,7 +501,7 @@ fun ExpandedPlayer(
                             when (state.repeat) { Player.REPEAT_MODE_ONE -> "Repeat one"; Player.REPEAT_MODE_ALL -> "Repeat all"; else -> "Repeat off" },
                             onRepeat, active = state.repeat != Player.REPEAT_MODE_OFF)
                     }
-                    val status = state.error ?: if (state.buffering) "Buffering…" else state.message
+                    val status = state.error ?: state.message
                     if (status != null) {
                         Text(status, color = Color(0xFFFF6B9D), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -567,7 +567,7 @@ private fun SwipedPlayerBar(
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    state.error ?: if (state.buffering) "Buffering…" else track.artist,
+                    state.error ?: track.artist,
                     color = playerMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }

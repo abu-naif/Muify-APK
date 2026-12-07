@@ -152,11 +152,28 @@ internal fun playbackMediaItem(
         .build()
 }
 
+internal const val PLAYBACK_TAP_TIME = "muify.playbackTapTime"
+private const val DIRECT_MEDIA_ID_PREFIX = "direct:"
+
+internal fun directMediaId(videoId: String): String = "$DIRECT_MEDIA_ID_PREFIX$videoId"
+
+internal fun MediaItem.forPlaybackRace(tappedAt: Long? = null): MediaItem {
+    val video = catalogVideoId()
+    if (!video.matches(Regex("[A-Za-z0-9_-]{11}")) || !isMuifyTrack()) return this
+    val uri = Uri.Builder().scheme("muify").authority("pending").appendPath(video)
+        .appendQueryParameter("attempt", java.util.UUID.randomUUID().toString()).build()
+    val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply {
+        if (tappedAt != null) putLong(PLAYBACK_TAP_TIME, tappedAt)
+    }
+    return buildUpon().setUri(uri).setTag(null)
+        .setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
+
 internal fun MediaItem.isMuifyTrack(): Boolean = localConfiguration?.uri?.scheme == "muify"
 
 internal fun MediaItem.libraryId(): String? {
     val id = mediaId
-    if (id.isBlank() || id.startsWith("pending:")) return null
+    if (id.isBlank() || id.startsWith("pending:") || id.startsWith(DIRECT_MEDIA_ID_PREFIX)) return null
     return id
 }
 
@@ -188,7 +205,8 @@ internal fun MediaItem.storedDurationMs(): Long =
 
 private fun MediaItem.toJson() = buildJsonObject {
     val meta = mediaMetadata
-    put("id", if (localConfiguration?.uri?.host == "hybrid") "pending:${catalogVideoId()}" else mediaId)
+    val needsResolution = localConfiguration?.uri?.host == "hybrid" || mediaId.startsWith(DIRECT_MEDIA_ID_PREFIX)
+    put("id", if (needsResolution) "pending:${catalogVideoId()}" else mediaId)
     put("title", meta.title?.toString().orEmpty())
     put("artist", meta.artist?.toString().orEmpty())
     put("artwork", meta.artworkUri?.toString().orEmpty())

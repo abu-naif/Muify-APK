@@ -110,6 +110,12 @@ internal class RecommendationController(
             return
         }
         val item = player.currentMediaItem
+        if (preparingCurrent && preparingVideoId != item?.catalogVideoId()) {
+            prepareJob?.cancel()
+            prepareJob = null
+            preparingVideoId = null
+            prepareRetryAt = 0L
+        }
         if (item == null || !item.isMuifyTrack()) {
             reportLeave(cursor, heardSeconds, reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO, null, "queue")
             cursor = null
@@ -150,13 +156,13 @@ internal class RecommendationController(
     fun onQueueEnded(heardSeconds: Double) {
         if (applying || restoring || continueJob?.isActive == true) return
         val current = player.currentMediaItem ?: return
-        if (!current.isMuifyTrack() || player.repeatMode == Player.REPEAT_MODE_ONE) return
+        if (!current.isMuifyTrack() || current.isPendingTrack() || player.repeatMode == Player.REPEAT_MODE_ONE) return
         val heard = heardSeconds
         val token = fillToken
         val job = beginFill()
         continueJob = scope.launch {
             job?.join()
-            if (token != fillToken || player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return@launch
+            if (token != fillToken || player.currentMediaItem != current || player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return@launch
             val next = player.nextMediaItemIndex
             if (next == C.INDEX_UNSET || next == player.currentMediaItemIndex) {
                 reportLeave(cursor, heard, true, null, "queue")
@@ -353,8 +359,9 @@ internal class RecommendationController(
         prepareJob = scope.launch {
             val ready = try {
                 if (isCurrent && player.currentMediaItem == item && prepareHybrid(item)) {
-                    preparingVideoId = null
-                    prepareRetryAt = 0L
+                    val awaitingRetry = player.currentMediaItem == item
+                    preparingVideoId = videoId.takeIf { awaitingRetry }
+                    prepareRetryAt = if (awaitingRetry) Long.MAX_VALUE else 0L
                     onQueueChanged()
                     return@launch
                 }

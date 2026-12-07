@@ -4,7 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.atomic.AtomicLong
 
-internal class HybridDiagnostics(private val enabled: Boolean, val videoId: String) {
+internal class HybridDiagnostics(private val enabled: Boolean, val videoId: String, private val attemptId: Long? = null) {
     private val start = if (enabled) SystemClock.elapsedRealtime() else 0
     @Volatile var mode = "HYBRID_PREPARING"
     @Volatile var trackId: String? = null
@@ -29,6 +29,8 @@ internal class HybridDiagnostics(private val enabled: Boolean, val videoId: Stri
     val originalSupplied = AtomicLong()
     val upstreamAfterHandoff = AtomicLong()
     val permanentReceived = AtomicLong()
+
+    fun terminal(message: String) { attemptId?.let { PlaybackTerminal.add(it, message) } }
 
     fun elapsed() = if (enabled) SystemClock.elapsedRealtime() - start else -1L
 

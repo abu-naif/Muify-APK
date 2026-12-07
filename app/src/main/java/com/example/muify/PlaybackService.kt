@@ -107,6 +107,25 @@ class PlaybackService : MediaSessionService() {
                 spec.withUri(uri)
             }
         }
+        fun cacheCandidate(id: String): androidx.media3.datasource.DataSource.Factory? {
+            val offline = OfflineTracks.file(this, id)
+            if (offline.isFile && offline.length() > 0) {
+                return ResolvingDataSource.Factory(upstream) { it.withUri(Uri.fromFile(offline)) }
+            }
+            val key = trackCacheKey(id)
+            val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+            if (length <= 0 || !cache.isCached(key, 0, length)) return null
+            return androidx.media3.datasource.DataSource.Factory {
+                val source = CacheDataSource.Factory().setCache(cache).setCacheWriteDataSinkFactory(null).createDataSource()
+                object : androidx.media3.datasource.DataSource by source {
+                    override fun open(dataSpec: DataSpec): Long =
+                        source.open(dataSpec.buildUpon().setKey(key).build())
+                }
+            }
+        }
+        fun serverCandidate(id: String): androidx.media3.datasource.DataSource.Factory =
+            ResolvingDataSource.Factory(upstream) { it.withUri(Uri.parse(repository.streamUrl(id))) }
+
         val cached = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(resolving)
@@ -115,21 +134,20 @@ class PlaybackService : MediaSessionService() {
         val factory = object : androidx.media3.exoplayer.source.MediaSource.Factory by normal {
             override fun createMediaSource(mediaItem: MediaItem): androidx.media3.exoplayer.source.MediaSource {
                 val uri = mediaItem.localConfiguration?.uri
-                val source = uri?.let { hybridPlayback?.sourceFactory(it) }
-                return if (source == null) normal.createMediaSource(mediaItem)
-                else DefaultMediaSourceFactory(source).createMediaSource(mediaItem)
+                return uri?.let { hybridPlayback?.preloadedSource(it) } ?: normal.createMediaSource(mediaItem)
             }
         }
+        val loadControl = NativeStartupLoadControl()
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(factory)
-            .setLoadControl(NativeStartupLoadControl())
+            .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
-        val hybrid = HybridPlaybackCoordinator(repository, scope, File(cacheDir, "hybrid"),
-            PlaybackAudioResolvers.fromBuildConfig(),
+        val hybrid = HybridPlaybackCoordinator(this, repository, scope, File(cacheDir, "hybrid"), loadControl.allocator,
+            ::cacheCandidate, ::serverCandidate,
             packageName.endsWith(".benchmark") || applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) { id ->
             if (historyTrackId != id) startHistory(player, id)
         }
@@ -160,8 +178,9 @@ class PlaybackService : MediaSessionService() {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && !hybrid.installing) hybrid.seek(newPosition.positionMs)
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (hybrid.installing) return
                 hybrid.retain(player, mediaItem?.localConfiguration?.uri)
-                if (recommendations?.applying == true || hybrid.installing) return
+                if (recommendations?.applying == true) return
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) hybrid.trackChanged(mediaItem)
                 val heard = listenedSeconds
                 recommendations?.onTransition(reason, heard)
@@ -194,8 +213,23 @@ class PlaybackService : MediaSessionService() {
                 if (playWhenReady) recommendations?.onPlaying()
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) return
+                val item = player.currentMediaItem
+                val initial = player.currentPosition
+                scope.launch {
+                    while (player.isPlaying && player.currentMediaItem == item) {
+                        if (player.currentPosition > initial) {
+                            hybrid.updateBuffer(player)
+                            break
+                        }
+                        delay(20)
+                    }
+                }
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                hybrid.onError(player)
+                hybrid.onError(player, error.errorCodeName)
                 recommendations?.onPlayerError()
             }
         })
@@ -231,6 +265,18 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(activity)
             .setBitmapLoader(artworkLoader)
             .setCallback(object : MediaSession.Callback {
+                override fun onPlayerCommandRequest(
+                    session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int
+                ): Int {
+                    if (playerCommand == Player.COMMAND_PREPARE) {
+                        if (hybrid.retryWinner(player) || hybrid.allowRetry(player.currentMediaItem)) {
+                            recommendations?.abandonInFlight()
+                            recommendations?.onPlaylistChanged()
+                        }
+                    }
+                    return androidx.media3.session.SessionResult.RESULT_SUCCESS
+                }
+
                 override fun onSetMediaItems(
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -242,8 +288,12 @@ class PlaybackService : MediaSessionService() {
                     // before the player opens the song that was just chosen.
                     cancelCaching()
                     recommendations?.abandonInFlight()
+                    // Media3 can pass an immutable list through this Java callback.
+                    val queue = if (startIndex in mediaItems.indices) {
+                        mediaItems.toMutableList().apply { this[startIndex] = this[startIndex].forPlaybackRace() }
+                    } else mediaItems
                     return Futures.immediateFuture(
-                        MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                        MediaSession.MediaItemsWithStartPosition(queue, startIndex, startPositionMs)
                     )
                 }
             })
@@ -354,13 +404,13 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun startHistory(player: Player, id: String) {
+    private fun startHistory(player: Player, id: String?) {
         historyTrackId = id
-        if (id.isBlank() || id.startsWith("pending:")) return
         historyJob?.cancel()
         listenGeneration++
-        val generation = listenGeneration
         listenedSeconds = 0.0
+        if (id.isNullOrBlank() || id.startsWith("pending:")) return
+        val generation = listenGeneration
         historyJob = scope.launch { reportPlayback(player, id, generation) }
     }
 

@@ -144,7 +144,7 @@ private val DENIAL_REASONS = setOf(
     "session_not_opted_in", "hybrid_unavailable", "stream_lease_unavailable"
 )
 
-private fun parseNativeExpiry(value: String): Long? =
+internal fun parseNativeExpiry(value: String): Long? =
     runCatching {
         val offset = value.replace(Regex("([+-][0-9]{2}):([0-9]{2})$"), "$1$2")
             .replace(Regex("Z$"), "+0000")

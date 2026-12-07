@@ -177,6 +177,8 @@ class HomeRepository(context: Context? = null) {
         if (body != null) {
             val encoded = body.toString().toRequestBody("application/json".toMediaType())
             if (method == "PATCH") builder.patch(encoded) else builder.post(encoded)
+        } else if (method == "DELETE") {
+            builder.delete()
         }
         return suspendCancellableCoroutine { continuation ->
             val call = client.newCall(builder.build())
@@ -242,6 +244,16 @@ class HomeRepository(context: Context? = null) {
     suspend fun toggleFavourite(id: String): Boolean {
         val payload = request("/api/favourites/${java.net.URLEncoder.encode(id, "UTF-8")}", buildJsonObject {})
         return payload["favourite"]?.jsonPrimitive?.booleanOrNull ?: false
+    }
+
+    suspend fun setFavourite(id: String, favourite: Boolean): Boolean {
+        val payload = if (favourite) {
+            request("/api/favourites", buildJsonObject { put("trackId", id) })
+        } else {
+            request("/api/favourites/${java.net.URLEncoder.encode(id, "UTF-8")}", method = "DELETE")
+        }
+        return payload["favourite"]?.jsonPrimitive?.booleanOrNull
+            ?: throw IOException("The server did not confirm the favourite change.")
     }
 
     suspend fun library(): ServerLibrary = withContext(Dispatchers.Default) {

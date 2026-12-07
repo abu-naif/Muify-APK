@@ -59,7 +59,7 @@ internal class PlaybackAudioResolvers private constructor(
             }
         }
 
-        private fun parseDirect(raw: String, audioPort: Int): DirectPlayerAudioExtractor.PlayerAccess? {
+        internal fun parseDirect(raw: String, audioPort: Int = 443): DirectPlayerAudioExtractor.PlayerAccess? {
             val config = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
             val endpoint: HttpUrl = config.hybridText("endpoint")?.let(HttpsAudioExtractor::configured)
                 ?: return null
