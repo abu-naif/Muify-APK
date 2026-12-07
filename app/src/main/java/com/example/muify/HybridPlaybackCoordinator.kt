@@ -81,11 +81,7 @@ internal class HybridPlaybackCoordinator(
         var lease: String? = null
         var legacyServer = false
         val finished = kotlinx.coroutines.channels.Channel<Candidate?>(3)
-        val formats = withContext(Dispatchers.Default) {
-            val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
-            mapOf("m4a/aac" to "audio/mp4a-latm", "webm/opus" to "audio/opus")
-                .filterValues { mime -> decoders.any { codec -> codec.supportedTypes.any { it.equals(mime, true) } } }.keys
-        }
+        val formats = withContext(Dispatchers.Default) { supportedAudioFormats }
         val requestId = UUID.randomUUID()
         fun uri() = Uri.parse("muify://race/${UUID.randomUUID()}")
         suspend fun verify(candidate: Candidate): Candidate? {
@@ -195,14 +191,29 @@ internal class HybridPlaybackCoordinator(
                 d.terminal("NewPipe skipped: no compatible AAC or Opus decoder.")
                 return@launchCandidate null
             }
+            val cached = NewPipeAudioResolver.cached(video, formats)
+            if (cached != null) {
+                d.terminal("NewPipe: reusing pre-resolved audio (itag ${cached.formatId}).")
+                val ready = try {
+                    verify(Candidate("NewPipe", item.libraryId(), uri(),
+                        NewPipeAudioResolver.source(cached, d::terminal), directAudio = cached.resource))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+                if (ready != null) return@launchCandidate ready
+                NewPipeAudioResolver.invalidate(video)
+                d.terminal("NewPipe: pre-resolved source failed. Falling back to a fresh lookup.")
+            }
             d.terminal("NewPipe: looking up direct audio alongside Muify server preparation.")
             repeat(2) { index ->
                 val attemptNumber = index + 1
                 val candidate = try {
                     val audio = withTimeoutOrNull(20_000) {
                         val candidates = NewPipeAudioResolver.lookup(video, formats)
-                        d.terminal("NewPipe attempt $attemptNumber: found ${candidates.size} compatible URLs. Checking byte zero.")
-                        NewPipeAudioResolver.verify(candidates)
+                        d.terminal("NewPipe attempt $attemptNumber: found ${candidates.size} compatible URLs. Probing in parallel.")
+                        NewPipeAudioResolver.verify(candidates, d::terminal)
                     }
                     if (audio == null) {
                         d.terminal("NewPipe attempt $attemptNumber: no direct audio source passed the range check in time.")
@@ -388,6 +399,7 @@ internal class HybridPlaybackCoordinator(
     fun onError(player: ExoPlayer, code: String) {
         val winner = currentWinner ?: return
         if (player.currentMediaItem?.localConfiguration?.uri != winner.uri) return
+        if (winner.directAudio != null) trace?.videoId?.let(NewPipeAudioResolver::invalidate)
         trace?.terminal("${winner.name} playback failed ($code). Press Play to retry.")
         winner.session?.let {
             it.monitor?.cancel()
@@ -505,7 +517,12 @@ internal class HybridPlaybackCoordinator(
 
     private fun JsonObject.obj(name: String): JsonObject? = get(name) as? JsonObject
 
-    private companion object {
+    internal companion object {
         val missingClassPattern = Regex("""\bL?([a-zA-Z0-9_$]+(?:[./][a-zA-Z0-9_$]+)+);?""")
+        val supportedAudioFormats: Set<String> by lazy {
+            val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
+            mapOf("m4a/aac" to "audio/mp4a-latm", "webm/opus" to "audio/opus")
+                .filterValues { mime -> decoders.any { codec -> codec.supportedTypes.any { it.equals(mime, true) } } }.keys
+        }
     }
 }

@@ -59,6 +59,8 @@ class PlaybackService : MediaSessionService() {
     private var watchJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchingId: String? = null
+    private var preResolveJob: Job? = null
+    private var preResolvingVideoId: String? = null
     private var wholeJob: Job? = null
     private var wholeId: String? = null
     private var finishedId: String? = null
@@ -72,6 +74,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         MuifyBackend.initialize(applicationContext)
+        scope.launch(Dispatchers.IO) { runCatching { NewPipeAudioResolver.warmUp() } }
         val repository = MuifyBackend.repository
         val saved = PlaybackStore.read(this)
         saved?.items?.getOrNull(saved.index)?.mediaId?.let { current ->
@@ -185,6 +188,7 @@ class PlaybackService : MediaSessionService() {
                 val heard = listenedSeconds
                 recommendations?.onTransition(reason, heard)
                 prefetchingId = null
+                preResolvingVideoId = null
                 if (!restoring) PlaybackStore.write(this@PlaybackService, player)
                 val current = player.currentMediaItem
                 if (current?.isMuifyTrack() != true) return
@@ -341,6 +345,9 @@ class PlaybackService : MediaSessionService() {
         prefetchJob?.cancel()
         prefetchJob = null
         prefetchingId = null
+        preResolveJob?.cancel()
+        preResolveJob = null
+        preResolvingVideoId = null
     }
 
     private fun maybePrefetch(player: Player) {
@@ -353,6 +360,20 @@ class PlaybackService : MediaSessionService() {
         if (nextIndex == C.INDEX_UNSET || nextIndex == player.currentMediaItemIndex) return
         val nextItem = player.getMediaItemAt(nextIndex)
         if (!nextItem.isMuifyTrack()) return
+        val nextVideo = nextItem.catalogVideoId()
+        if (nextVideo.length == 11 && nextVideo != preResolvingVideoId) {
+            preResolvingVideoId = nextVideo
+            preResolveJob?.cancel()
+            preResolveJob = scope.launch(Dispatchers.IO) {
+                try {
+                    NewPipeAudioResolver.preResolve(nextVideo, HybridPlaybackCoordinator.supportedAudioFormats)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (preResolvingVideoId == nextVideo) preResolvingVideoId = null
+                }
+            }
+        }
         val id = nextItem.libraryId() ?: return
         if (id == prefetchingId || id == wholeId) return
         prefetchingId = id
@@ -469,6 +490,7 @@ class PlaybackService : MediaSessionService() {
         watchJob?.cancel()
         wholeJob?.cancel()
         prefetchJob?.cancel()
+        preResolveJob?.cancel()
         historyJob?.cancel()
         session?.player?.let { PlaybackStore.write(this, it) }
         session?.run { player.release(); release() }
