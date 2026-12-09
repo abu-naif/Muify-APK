@@ -1,5 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+val nativeContinuity = providers.gradleProperty("nativeContinuity").isPresent
+
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.compose")
@@ -34,7 +36,10 @@ kotlin {
         val commonTest = getByName("commonTest") {
             dependencies { implementation(kotlin("test")) }
         }
-        val jvmSharedMain = create("jvmSharedMain") { dependsOn(commonMain) }
+        val jvmSharedMain = create("jvmSharedMain") {
+            dependsOn(commonMain)
+            dependencies { implementation("com.squareup.okhttp3:okhttp:5.5.1") }
+        }
         val jvmSharedTest = create("jvmSharedTest") {
             dependsOn(commonTest)
             dependencies { implementation(kotlin("test-junit")) }
@@ -42,6 +47,21 @@ kotlin {
         named("androidMain") { dependsOn(jvmSharedMain) }
         named("desktopMain") { dependsOn(jvmSharedMain) }
         named("androidHostTest") { dependsOn(jvmSharedTest) }
-        named("desktopTest") { dependsOn(jvmSharedTest) }
+        named("desktopTest") {
+            dependsOn(jvmSharedTest)
+            if (nativeContinuity) kotlin.srcDir("../desktopApp/experiments/continuity")
+        }
+    }
+}
+
+if (nativeContinuity) {
+    tasks.named<Test>("desktopTest") {
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(25))
+        })
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+        val fixtures = rootProject.layout.projectDirectory.dir("desktopApp/build/native-experiment")
+        inputs.files(fixtures.file("NativePlayback.class"), fixtures.file("fixture.wav"), fixtures.file("continuity.m4a"))
+        systemProperty("muify.nativeFixtures", fixtures.asFile.absolutePath)
     }
 }

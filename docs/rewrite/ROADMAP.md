@@ -1,5 +1,7 @@
 # Incremental roadmap and gates
 
+Recovery checkpoint 2026-12-10: see CURRENT_STATE.md for inspected source and surviving verification evidence. Android media-session/service integration is present but unfinished; explicit checkpoint hooks do not yet provide periodic crash checkpoints. No gate was newly passed during recovery. Historical Phase 2.2 blockers below are superseded by later evidence in CURRENT_STATE and experiment 02; full cross-platform acceptance remains open.
+
 | Phase | Status | Acceptance gate |
 |---|---|---|
 | 0.1 Reconnaissance | Prior investigation reported; essential facts reconstructed | Baseline and coverage limits persisted in audit/00 |
@@ -10,11 +12,16 @@
 | 0.6 Original application build verification and performance baseline | Controlled investigation/report complete; build and runtime gates open | audit/04-build-verification.md and benchmarks/baseline.md: offline task/metadata resolution succeeded; missing AAPT2 blocked all requested variants/tests; no artifacts or runtime measurements; bounded dependency recovery follow-up |
 | 1.0 Architecture and technology selection proposal | Direction approved for bounded experiment on2026-12-09; conditional choices remain | ARCHITECTURE.md + decisions0001–0003: exact candidate matrix, three-module hierarchy, transport/storage/engine alternatives and evidence gaps; no compiled matrix or accepted decisions |
 | 2.1 KMP foundation | Implemented and compile/test/package verified on Linux | experiments/01-kmp-foundation.md: separate3-module build,8/8 host test executions pass, Android debug/minified unsigned APK and Linux image/.deb; Java17/25 separation verified; original app preserved; runtime UI/device/other OS unverified |
-| 2.2 Further runtime/native proof of concept | Not started; requires new owner instruction | Scope separately: runtime shell/device validation and/or supplied-byte desktop decode/seek/continuation/cancellation/cleanup/resource experiment; libmpv/FFM still candidates, GStreamer fallback; no automatic continuation |
-| 1 Minimal vertical slice | Not started | Approved scope and technology; one track plays with controls, bounded resources and reliable teardown on target platforms |
-| 2 Queue/source/cache behavior | Not started | Behavioral parity for queue, resolution, seek, restoration, cancellation and offline policy; deterministic checks and resource evidence |
+| 2.2 Native desktop playback experiment | Linux feasibility verified. Full acceptance open | ABI, packaged FFM, sample-checked seek, loopback cancellation, 100 cancellation cycles and 100 MiB-class transfer verified. Persistent engine footprint improved in the synthetic comparison. Cross-platform runtime, representative retention and distribution remain open. See experiment 02. |
+| 2.3 Hybrid source validation | Verified HTTP race, Linux decoder handoff, payload cap, coordinator and original-audio lease fixture | Integrate remaining source paths and platform engine controls; verify backend guarantees, demand priority and realtime/cross-platform playback |
+| 1 Minimal vertical slice | Android local player entry point builds; device execution open | Verify Android local and backend playback on-device, establish media session ownership and wire desktop entry points |
+| 2 Queue/source/cache behavior | Queue transitions and paused local snapshot restoration implemented; runtime and cache gates open | Behavioral parity for queue, resolution, seek, restoration, cancellation and offline policy; deterministic checks and resource evidence |
 | 3 Product integration | Not started | Catalog/account/recommendation/UI parity and native system integration, with explicit approved deviations |
 | 4 Hardening and acceptance | Not started | Platform acceptance, failure/recovery and performance measurements meet agreed budgets |
 | 5 Review and integration | Not started | Technical review and acceptance complete; owner explicitly authorizes merge/publish actions |
 
-Phases are review gates, not approved module boundaries or a commitment to particular engines. The bounded foundation is implemented under foundation/; no production KMP feature or native playback implementation exists.
+Phases are review gates, not approved module boundaries or a commitment to particular engines. The rewrite implementation is isolated under foundation/. Android local controls and experimental Linux decoder checks currently cover different parts of the playback path.
+
+## Phase2.2 resumed validation — 2026-12-09
+
+Ubuntu libmpv runtime/dev **0.41.0-2ubuntu4** explicitly approved for experimental validation only; installed matching headers/runtime API2.5 independently verified by C probe. Desktop-only typed JDK25 FFM harness: final25/25 native scenario cycles plus20/20 repeated AAC cycles pass; fixture3/3 and foundation8/8 tests pass. Android debug/minified release and Linux image/.deb regenerated successfully. Native cancellation wakes blocked reads in0.010–0.030ms; balanced opens/closes and stable6 FDs/18 threads. RSS grows toward209504KiB over20 cycles; allocation attribution/resource stability remains unresolved. Headless null-output decode/seek events do not prove physical audio or sample-level seek precision. Packaged FFM and Windows/macOS remain unverified; GPL-3+ package redistribution obligations unresolved. See [updated experiment02](experiments/02-desktop-playback.md) for exact evidence and limitations. Earlier missing-prerequisite blocker is resolved; full Phase2.2 acceptance remains open and **Phase2.3 is not ready**. No engine fallback or production version decision.

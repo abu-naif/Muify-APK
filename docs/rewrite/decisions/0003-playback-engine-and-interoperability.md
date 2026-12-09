@@ -47,3 +47,19 @@ Launch packaged classpath app with explicit `--enable-native-access=ALL-UNNAMED`
 ## Phase2.1 validation note — 2026-12-09
 
 Owner permits libmpv/FFM as future experimental candidates and GStreamer as fallback, but explicitly excludes native playback and FFM implementation from Phase2.1. No native engine/header/ABI/license validation performed. Desktop JDK25 image and major69 entry point packaged; explicit native access is configured for existing Compose Skiko/JNI only. No engine adoption or performance claim follows from successful foundation packaging. See [experiment01](../experiments/01-kmp-foundation.md) for commands, counts, artifacts, corrections and limits. Phase2.1 is complete; no automatic Phase2.2 work.
+
+## Phase2.2 validation note — 2026-12-09
+
+Owner explicitly authorized the native desktop experiment. [Experiment02](../experiments/02-desktop-playback.md) records **blocked preflight**, not engine validation: no installed libmpv runtime or matching headers; local Ubuntu metadata offers0.41.0-2ubuntu4 runtime/dev pair, not primary0.42.0. No symbols, client API version, native ABI, licensing/build flags, FFM callbacks, decode, seek, cancellation, resource ownership or playback measurements validated. No substitution, system installation or native redistribution occurred. A separately labeled0.41 compatibility investigation is justified as a proposal if the exact repository pair is provisioned and verified; it does not establish0.42 compatibility or change this ADR's primary candidate.
+
+Independent PCM fixture tests3/3 and forced foundation regressions8/8 plus Android/desktop packaging pass; those are not playback acceptance evidence. No implemented engine/interop deviation or production interface decision. Retain libmpv provisionally for investigation, GStreamer fallback unchanged; resume Phase2.2 only after matching native prerequisites. Phase2.3 is not ready.
+
+## Resumed Phase2.2 validation — 2026-12-09
+
+Owner approved repository0.41.0 **only for experimental validation**, preserving0.42.0's primary-candidate status. Installed Ubuntu runtime/dev0.41.0-2ubuntu4 match, actual API2.5; independent installed-header C ABI probe precedes typed JDK25 FFM execution. Final25 native cycles plus20 repeated AAC cycles pass for headless local/custom PCM/AAC, seek/restart events, blocked-read cancellation and balanced stream destruction. See [experiment02](../experiments/02-desktop-playback.md) for measurements, review corrections and exact limitations.
+
+No critical engine capability failure established; no fallback justified. Complete acceptance remains open: resource retention attribution (RSS rises then slows over20 cycles), sample-level seek/output verification, packaged FFM launch and other OS validation. Installed binary licensing metadata says GPL-3+; no LGPL or redistribution acceptance. Phase2.3 not ready; no final engine/interface or production-version adoption.
+
+### Linux follow-up
+
+Retain 0.41 experimentally. A copied Linux image exercised FFM using the packaged launcher and runtime. A persistent engine completed the same 60 AAC load/seek/EOF cycles with lower RSS after destruction than recreation under the tested JVM limits. Null-output gapless configuration materially affected restart events, so use explicit options for synthetic comparisons and measure real gapless output separately. Transport interruption, PCM seek and AAC post-transient alignment passed within the [tested Linux scope](../experiments/02-desktop-playback.md). No distribution, production engine or gapless policy decision follows.
