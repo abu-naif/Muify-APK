@@ -1,5 +1,7 @@
 # Incremental roadmap and gates
 
+Post-crash regression recovery (2026-12-10): [audit/05](audit/05-post-crash-recovery.md) records 108 distinct passing tests, 25 native cycles, two packaged-runtime scenarios, successful Android APKs/Linux image and lint (0 errors/5 warnings), following a narrow service constant correction. Host recoverability is verified; device/background, other OS and product acceptance gates remain open. No implementation Goal resumed. CURRENT_STATE.md current handoff supersedes earlier checkpoint-only continuation text.
+
 Recovery checkpoint 2026-12-10: see CURRENT_STATE.md for inspected source and surviving verification evidence. Android media-session/service integration is present but unfinished; explicit checkpoint hooks do not yet provide periodic crash checkpoints. No gate was newly passed during recovery. Historical Phase 2.2 blockers below are superseded by later evidence in CURRENT_STATE and experiment 02; full cross-platform acceptance remains open.
 
 | Phase | Status | Acceptance gate |

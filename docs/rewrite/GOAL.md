@@ -6,7 +6,11 @@ The goal API returned `goal: null` during crash recovery on 2026-12-10. No pre-c
 
 The objective supported by PROJECT.md and the roadmap is a complete Kotlin Multiplatform rewrite for Android, Windows, macOS and Linux, preserving existing user-visible functionality while prioritizing native integration, correctness, reliability, performance and resource efficiency. Significant architecture/technology choices require owner approval. Bounded experimental approvals recorded in the project documents do not imply production acceptance.
 
-## Current instruction
+## Current recovery instruction — 2026-12-10
+
+The owner's subsequent post-crash request authorized bounded diagnostics, regression verification and the smallest justified defect fixes. That recovery is complete; see [audit/05](audit/05-post-crash-recovery.md) and the leading CURRENT_STATE section for actual results, limits, resource settings and next task. No implementation Goal was created/resumed, no runtime Goal context was recovered, and no new commit/push is authorized. Preserve the uncommitted recovery patch when creating a future development worktree. Stop after recovery verification; wait for explicit implementation resumption.
+
+## Previous checkpoint-only instruction (historical)
 
 The owner requested only a recoverable Git checkpoint after an unexpected system crash, pushed to a separate GitHub branch and verified by matching local/remote hashes. Stop after recovery verification. Do not automatically create/resume an implementation Goal. The checkpoint branch is `rewrite-recovery-checkpoint-2026-12-10`: the requested slash form conflicts with the existing `rewrite` ref namespace.
 

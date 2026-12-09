@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -52,12 +53,12 @@ open class LocalPlaybackService : MediaSessionService() {
                     customCommand: SessionCommand, args: Bundle,
                 ): ListenableFuture<SessionResult> {
                     if (customCommand != OPEN || controller.uid != Process.myUid()) {
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                     }
                     val documents = args.getStringArrayList(DOCUMENTS)
                     if (documents == null || documents.size !in 1..10_000 ||
                         documents.any { it.length > 8192 || it.toUri().scheme != "content" }
-                    ) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+                    ) return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
                     return owner.command {
                         // Called only for the app UID while its controller submits a document selection.
                         // Starting (without a foreground deadline) preserves preparation across UI unbind.
