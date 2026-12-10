@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlin.coroutines.resumeWithException
 
-private const val SERVER = "https://naifsiam-server.tail1a7d63.ts.net:10000"
+private const val SERVER = "https://muify.darpannest.online"
 private val serverUrl = SERVER.toHttpUrl()
 
 data class HomeTrack(
