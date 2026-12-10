@@ -21,17 +21,23 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -122,13 +128,14 @@ fun ConnectedHomeScreen(
     onHistory: () -> Unit = {},
     onBrowse: (String) -> Unit = {},
     onOpenRecent: () -> Unit = {},
-    onOpenGenres: () -> Unit = {}
+    onOpenGenres: () -> Unit = {},
+    onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) }
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     HomeContent(
         state, loader, onPlay, model::signIn, model::refresh, model::toggleFavourite,
         modifier, listState, onSearch, onProfile, premium, profileInitial, onOpenLibrary, onHome,
-        onHistory, onBrowse, onOpenRecent, onOpenGenres
+        onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum
     )
 }
 
@@ -152,7 +159,8 @@ internal fun HomeContent(
     onHistory: () -> Unit = {},
     onBrowse: (String) -> Unit = {},
     onOpenRecent: () -> Unit = {},
-    onOpenGenres: () -> Unit = {}
+    onOpenGenres: () -> Unit = {},
+    onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) }
 ) {
     val data = state.data
     val currentOnPlay by rememberUpdatedState(onPlay)
@@ -166,7 +174,28 @@ internal fun HomeContent(
     val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
     val heroPx = with(LocalDensity.current) { 360.dp.roundToPx() }
     val recentPx = with(LocalDensity.current) { 112.dp.roundToPx() }
+    val albumPx = with(LocalDensity.current) { 128.dp.roundToPx() }
     val heroTracks = data?.hero?.tracks.orEmpty().take(8)
+    val albums = remember(data?.tracks, recent) {
+        val libraryTracks = data?.tracks.orEmpty()
+        val heardTracks = recent.filter { it.album.isNotBlank() }
+        val seedTracks = heardTracks.ifEmpty { libraryTracks.filter { it.album.isNotBlank() } }
+        val orderedAlbumNames = seedTracks
+            .map { it.album.trim() }
+            .distinctBy { it.lowercase() }
+        val poolByAlbum = (recent + libraryTracks)
+            .filter { it.album.isNotBlank() }
+            .distinctBy { it.id.ifBlank { it.videoId ?: "${it.title}:${it.artist}" } }
+            .groupBy { it.album.trim().lowercase() }
+        orderedAlbumNames.mapNotNull { displayName ->
+            val tracks = poolByAlbum[displayName.lowercase()].orEmpty()
+            if (tracks.isEmpty()) return@mapNotNull null
+            if (tracks.size == 1 && tracks.first().title.trim().equals(displayName, ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            displayName to tracks
+        }.take(12)
+    }
     LazyColumn(
         modifier,
         state = listState,
@@ -176,23 +205,7 @@ internal fun HomeContent(
         item(key = "header", contentType = "header") {
             val initial = profileInitial?.takeIf { it.isNotBlank() }
                 ?: data?.name?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }
-            Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = false, linkLabel = "History", onLink = onHistory)
-        }
-        item(key = "search", contentType = "search") {
-            Row(
-                Modifier.fillMaxWidth()
-                    .muifyGlass(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onSearch)
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.Search, contentDescription = null, tint = mist, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Search songs, artists, albums...",
-                    color = mist, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
+            Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = true)
         }
         if (state.error != null && !state.needsSignIn) {
             item(key = "connection", contentType = "connection") {
@@ -217,8 +230,17 @@ internal fun HomeContent(
         item(key = "quick-explore", contentType = "shortcuts") {
             QuickExplore(onOpenLibrary)
         }
-        item(key = "genres", contentType = "genres") {
-            HomeGenres(onPick = onBrowse, onSeeAll = onOpenGenres)
+        if (albums.isNotEmpty()) {
+            item(key = "albums", contentType = "albums") {
+                HomeAlbums(
+                    albums = albums,
+                    loader = loader,
+                    context = artworkContext,
+                    sizePx = albumPx,
+                    onSeeAll = { onOpenLibrary("Albums") },
+                    onOpenAlbum = onOpenAlbum
+                )
+            }
         }
         if (recent.isNotEmpty()) {
             item(key = "recent-title", contentType = "section-title") {
@@ -327,12 +349,344 @@ private fun SectionTitle(title: String, onSeeAll: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = paper, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (onSeeAll != null) {
-            Icon(
-                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = "See all",
-                tint = paper,
-                modifier = Modifier.size(22.dp).clickable(onClick = onSeeAll)
-            )
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSeeAll).padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("See all", color = mist, fontSize = 13.sp)
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = "See all",
+                    tint = mist,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAlbums(
+    albums: List<Pair<String, List<HomeTrack>>>,
+    loader: ImageLoader,
+    context: Context,
+    sizePx: Int,
+    onSeeAll: () -> Unit,
+    onOpenAlbum: (String, List<HomeTrack>) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle("Albums", onSeeAll)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(albums, key = { (name, _) -> "home-album:$name" }) { (name, tracks) ->
+                val lead = tracks.first()
+                val request = remember(context, lead.artworkUrl, sizePx) {
+                    trackArtworkRequest(context, lead.artworkUrl, sizePx)
+                }
+                Column(Modifier.width(128.dp).clickable { onOpenAlbum(name, tracks) }) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = name,
+                        imageLoader = loader,
+                        modifier = Modifier.size(128.dp).clip(RoundedCornerShape(12.dp)).background(raised),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(name, color = paper, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val subtitle = lead.artist.ifBlank { "${tracks.size} songs" }
+                    Text(subtitle, color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AlbumDetailPage(
+    albumName: String,
+    tracks: List<HomeTrack>,
+    loader: ImageLoader,
+    onBack: () -> Unit,
+    onPlay: (List<HomeTrack>, Int) -> Unit,
+    onShufflePlay: (List<HomeTrack>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val coverPx = with(LocalDensity.current) { 240.dp.roundToPx() }
+    val miniPx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val lead = tracks.firstOrNull()
+    val artistName = lead?.artist?.ifBlank { "Unknown artist" } ?: "Unknown artist"
+    var displayedTracks by remember(albumName, tracks) { mutableStateOf(tracks) }
+    var loadingFullAlbum by remember(albumName, artistName) { mutableStateOf(true) }
+    LaunchedEffect(albumName, artistName, tracks) {
+        loadingFullAlbum = true
+        val remoteHits = runCatching {
+            YouTubeMusicClient.shared.albumTracks(albumName, artistName)
+        }.getOrDefault(emptyList())
+        if (remoteHits.isNotEmpty()) {
+            val localByVideo = tracks.mapNotNull { t -> t.videoId?.takeIf { it.length == 11 }?.let { it to t } }.toMap()
+            val localByTitle = tracks.associateBy { it.title.trim().lowercase() }
+            val fallbackCover = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+            displayedTracks = remoteHits.map { hit ->
+                localByVideo[hit.id]
+                    ?: localByTitle[hit.title.trim().lowercase()]
+                    ?: HomeTrack(
+                        id = "",
+                        title = hit.title.ifBlank { "Untitled" },
+                        artist = hit.artist.ifBlank { artistName },
+                        artworkUrl = hit.thumbnail ?: fallbackCover,
+                        favourite = false,
+                        duration = hit.duration,
+                        videoId = hit.id.takeIf { it.length == 11 },
+                        status = "external",
+                        album = hit.album.ifBlank { albumName }
+                    )
+            }
+        }
+        loadingFullAlbum = false
+    }
+    val coverUrl = displayedTracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+        ?: tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+    val coverRequest = remember(context, coverUrl, coverPx) {
+        trackArtworkRequest(context, coverUrl, coverPx)
+    }
+    val miniRequest = remember(context, coverUrl, miniPx) {
+        trackArtworkRequest(context, coverUrl, miniPx)
+    }
+    val listState = rememberLazyListState()
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                val shift = if (listState.firstVisibleItemIndex == 0) {
+                    listState.firstVisibleItemScrollOffset.toFloat()
+                } else {
+                    Float.MAX_VALUE
+                }
+                val glowHeight = size.height * 0.72f
+                if (shift < glowHeight) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color(0xFF775572).copy(alpha = 0.68f),
+                            0.16f to Color(0xFF644660).copy(alpha = 0.50f),
+                            0.34f to Color(0xFF4D314A).copy(alpha = 0.32f),
+                            0.54f to Color(0xFF3E243B).copy(alpha = 0.18f),
+                            0.74f to Color(0xFF281627).copy(alpha = 0.08f),
+                            0.90f to Color(0xFF140C15).copy(alpha = 0.03f),
+                            1.00f to Color.Transparent,
+                            startY = -shift,
+                            endY = glowHeight - shift
+                        )
+                    )
+                }
+            },
+        contentPadding = PaddingValues(bottom = 28.dp + LocalShellClearance.current)
+    ) {
+        item(key = "album-hero") {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 8.dp)
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    AsyncImage(
+                        model = coverRequest,
+                        contentDescription = albumName,
+                        imageLoader = loader,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp)
+                            .size(224.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(raised),
+                        contentScale = ContentScale.Crop
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.MoreVert,
+                            contentDescription = "Album options",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    albumName.ifBlank { "Album" },
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(
+                        model = miniRequest,
+                        contentDescription = null,
+                        imageLoader = loader,
+                        modifier = Modifier.size(22.dp).clip(CircleShape).background(raised),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        artistName,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val songCountLabel = if (displayedTracks.size == 1) "1 song" else "${displayedTracks.size} songs"
+                Text(
+                    if (loadingFullAlbum) "Album · Loading songs…" else "Album · $songCountLabel",
+                    color = mist,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(
+                        model = miniRequest,
+                        contentDescription = null,
+                        imageLoader = loader,
+                        modifier = Modifier
+                            .size(width = 28.dp, height = 36.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                            .background(raised),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(Modifier.width(18.dp))
+                    Icon(
+                        Icons.Outlined.AddCircleOutline,
+                        contentDescription = "Save album",
+                        tint = mist,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(18.dp))
+                    Icon(
+                        Icons.Outlined.ArrowCircleDown,
+                        contentDescription = "Download album",
+                        tint = mist,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(18.dp))
+                    Icon(
+                        Icons.Outlined.Share,
+                        contentDescription = "Share album",
+                        tint = mist,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = { onShufflePlay(displayedTracks) },
+                        enabled = displayedTracks.isNotEmpty()
+                    ) {
+                        Icon(
+                            Icons.Outlined.Shuffle,
+                            contentDescription = "Shuffle album",
+                            tint = pink,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(pink)
+                            .clickable(enabled = displayedTracks.isNotEmpty()) { onPlay(displayedTracks, 0) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Play album",
+                            tint = Color.Black,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+        if (displayedTracks.isEmpty()) {
+            item(key = "album-empty") {
+                Text(
+                    if (loadingFullAlbum) "Loading album tracks…" else "No songs in this album yet.",
+                    color = mist,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        } else {
+            itemsIndexed(
+                displayedTracks,
+                key = { index, track -> "album-track:$index:${track.id.ifBlank { track.videoId ?: track.title }}" }
+            ) { index, track ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onPlay(displayedTracks, index) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            track.title,
+                            color = paper,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            track.artist.ifBlank { artistName },
+                            color = mist,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Icon(
+                        Icons.Outlined.MoreVert,
+                        contentDescription = "Track options",
+                        tint = mist,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -363,11 +717,11 @@ private fun CategoryCards(onOpen: (String) -> Unit) {
 private fun CategoryCard(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier.height(36.dp)
-            .muifyGlass(RoundedCornerShape(18.dp))
+            .muifyGlass(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = paper, fontSize = 13.sp, maxLines = 1)
+        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

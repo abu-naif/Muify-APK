@@ -2,9 +2,9 @@
 <resources>
     <style name="Theme.Muify"
         parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#171619</item>
-        <item name="android:statusBarColor">#171619</item>
-        <item name="android:navigationBarColor">#171619</item>
+        <item name="android:windowBackground">#030303</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#181818</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:enforceStatusBarContrast">false</item>

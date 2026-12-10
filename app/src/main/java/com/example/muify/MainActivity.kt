@@ -31,8 +31,14 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.Dp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -46,9 +52,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,14 +65,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
-private val Background = Color(0xFF171619)
-private val Surface = Color(0xFF1C121C)
+private val Background = Color(0xFF030303)
+private val BackgroundBottom = Color(0xFF030303)
+private val Surface = Color(0xFF1C1C1C)
 private val Accent = Color(0xFFFF2D78)
-private val Foreground = Color(0xFFF7F2F6)
-private val Muted = Color(0xFFA898A8)
-private val GlassFill = Color(0xFF161218).copy(alpha = 0.26f)
-private val GlassFallback = Color(0xFF242126)
-private val GlassEdge = Color.White.copy(alpha = 0.25f)
+private val Foreground = Color(0xFFFFFFFF)
+private val Muted = Color(0xFFAAAAAA)
+private val FlatChipFill = Color.White.copy(alpha = 0.11f)
+private val FlatHeavyFill = Color(0xFF212121)
+private val FlatBorder = Color.White.copy(alpha = 0.09f)
 
 internal val LocalMuifyBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 internal val LocalBackdropCapture = staticCompositionLocalOf { false }
@@ -72,40 +81,37 @@ internal val LocalShellClearance = compositionLocalOf { 0.dp }
 
 @Composable
 internal fun Modifier.muifyGlass(
-    shape: Shape = RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(10.dp),
     heavy: Boolean = false
 ): Modifier {
-    val backdrop = LocalMuifyBackdrop.current
-    val blurPx = with(LocalDensity.current) { (if (heavy) 16.dp else 2.dp).toPx() }
-    val fill = if (heavy) Color(0xFF161218).copy(alpha = 0.78f) else GlassFill
-    val fallback = if (heavy) Color(0xFF1A171C) else GlassFallback
-    val edged = this.border(1.dp, GlassEdge, shape)
-    // Glass inside the captured layer would draw that layer into itself and
-    // overflow the HWUI render tree on the first frame.
-    if (backdrop == null || LocalBackdropCapture.current) {
-        return edged.clip(shape).background(fallback)
+    val fill = if (heavy) FlatHeavyFill else FlatChipFill
+    return this.clip(shape).background(fill).border(1.dp, FlatBorder, shape)
+}
+
+internal fun Modifier.muifyTopWashBackground(
+    showGlow: () -> Boolean,
+    scrollOffsetPx: () -> Float
+): Modifier = this.drawBehind {
+    val h = size.height
+    drawRect(BackgroundBottom)
+    if (!showGlow()) return@drawBehind
+    val shift = scrollOffsetPx().coerceAtLeast(0f)
+    val glowReach = h * 0.74f
+    if (shift >= glowReach) return@drawBehind
+    translate(top = -shift) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.00f to Color(0xFF775572).copy(alpha = 0.62f),
+                0.14f to Color(0xFF644660).copy(alpha = 0.46f),
+                0.30f to Color(0xFF4D314A).copy(alpha = 0.30f),
+                0.48f to Color(0xFF3E243B).copy(alpha = 0.17f),
+                0.66f to Color(0xFF281627).copy(alpha = 0.08f),
+                0.84f to Color(0xFF140C15).copy(alpha = 0.03f),
+                1.00f to Color.Transparent
+            ),
+            size = size.copy(height = glowReach)
+        )
     }
-    return edged.drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = { blur(blurPx) },
-        highlight = { Highlight(width = 1.dp, alpha = 0.34f, style = HighlightStyle.Plain) },
-        shadow = { null },
-        onDrawSurface = { drawRect(fill) },
-        onDrawFront = {
-            drawRect(
-                brush = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = 0.12f),
-                    0.18f to Color.White.copy(alpha = 0.025f),
-                    0.40f to Color.Transparent,
-                    0.83f to Color.Transparent,
-                    1f to Color.White.copy(alpha = 0.055f),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height)
-                )
-            )
-        }
-    )
 }
 
 internal class BackBridge {
@@ -118,8 +124,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        val bar = SystemBarStyle.dark(0xFF171619.toInt())
-        enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(0xFF181818.toInt())
+        )
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (backBridge.onBack?.invoke() == true) return
@@ -177,6 +185,11 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     var accountPage by rememberSaveable { mutableStateOf<String?>(null) }
     var authScreen by rememberSaveable { mutableStateOf("welcome") }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
+    var playerDragOffsetPx by remember { mutableFloatStateOf(Float.NaN) }
+    val appScope = rememberCoroutineScope()
+    val rootScreenHeightPx = with(LocalDensity.current) {
+        LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f)
+    }
     var consumeLibraryBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
     var consumeSearchBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
     val backStack = rememberSaveable(saver = listSaver(
@@ -185,6 +198,8 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     )) { mutableStateListOf<String>() }
     // Kept above the tab branch so Home retains its position after navigation.
     val homeListState = rememberHomeListState()
+    var openedAlbumName by rememberSaveable { mutableStateOf("") }
+    var openedAlbumTracks by remember { mutableStateOf<List<HomeTrack>>(emptyList()) }
     var downloads by remember(homeData.downloads) { mutableStateOf(homeData.downloads) }
     val menuDismiss = remember { MutableInteractionSource() }
     var sawSignIn by remember { mutableStateOf(false) }
@@ -313,10 +328,23 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     val fullPage = accountPage == "account" || accountPage == "history"
 
     val pageBackdrop = rememberLayerBackdrop()
+    var dockHeight by remember { mutableIntStateOf(0) }
+    val showTopWash = !homeState.needsSignIn && homeState.gate == null && accountPage != "album"
+    val onHomeRoot = showTopWash && accountPage == null && selectedTab == 0
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Background)
+            .muifyTopWashBackground(
+                showGlow = { showTopWash },
+                scrollOffsetPx = {
+                    if (!onHomeRoot) 0f
+                    else if (homeListState.firstVisibleItemIndex == 0) {
+                        homeListState.firstVisibleItemScrollOffset.toFloat()
+                    } else {
+                        Float.MAX_VALUE
+                    }
+                }
+            )
     ) {
     Box(
         modifier = Modifier
@@ -324,7 +352,6 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
-        var dockHeight by remember { mutableIntStateOf(0) }
         val dockPad = with(LocalDensity.current) { dockHeight.toDp() }
         CompositionLocalProvider(LocalMuifyBackdrop provides pageBackdrop, LocalShellClearance provides dockPad) {
         Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
@@ -399,6 +426,19 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     onPick = openBrowse,
                     modifier = Modifier.fillMaxSize()
                 )
+                "album" -> AlbumDetailPage(
+                    albumName = openedAlbumName,
+                    tracks = openedAlbumTracks,
+                    loader = playerModel.imageLoader,
+                    onBack = ::goBack,
+                    onPlay = { tracks, index -> playerModel.playFromPlaylist(tracks, index, openedAlbumName) },
+                    onShufflePlay = { tracks ->
+                        if (tracks.isNotEmpty()) {
+                            playerModel.playFromPlaylist(tracks.shuffled(), 0, openedAlbumName)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
                 else -> {
                     val gateUser = homeState.gate
                     if (gateUser != null) {
@@ -430,7 +470,12 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                         onHistory = openHistory,
                         onBrowse = openBrowse,
                         onOpenRecent = { openPlace(0, "recent") },
-                        onOpenGenres = { openPlace(0, "genres") }
+                        onOpenGenres = { openPlace(0, "genres") },
+                        onOpenAlbum = { albumName, tracks ->
+                            openedAlbumName = albumName
+                            openedAlbumTracks = tracks
+                            openPlace(0, "album")
+                        }
                     )
                 } else if (selectedTab == 2) {
                     val libraryModel: LibraryViewModel = viewModel()
@@ -456,7 +501,12 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                         onBindBack = { consumeLibraryBack = it },
                         modifier = Modifier.fillMaxSize(),
                         openedFromOutside = libraryFromShortcut,
-                        onLeave = ::goBack
+                        onLeave = ::goBack,
+                        onOpenAlbum = { albumName, tracks ->
+                            openedAlbumName = albumName
+                            openedAlbumTracks = tracks
+                            openPlace(2, "album")
+                        }
                     )
                 } else if (selectedTab == 1) {
                     val searchModel: SearchViewModel = viewModel()
@@ -515,20 +565,66 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         val showShell = !homeState.needsSignIn && homeState.gate == null
         val showTabs = showShell && !fullPage
         val showPlayer = showShell && accountPage != "account"
+        val playback by playerModel.state.collectAsStateWithLifecycle()
+        val collapsedPlayerOffsetPx = (rootScreenHeightPx - dockHeight.toFloat()).coerceAtLeast(1f)
+        val playerExpandProgress = when {
+            !playerDragOffsetPx.isNaN() ->
+                ((collapsedPlayerOffsetPx - playerDragOffsetPx) / collapsedPlayerOffsetPx).coerceIn(0f, 1f)
+            playerExpanded -> 1f
+            else -> 0f
+        }
         Column(
-            Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }.navigationBarsPadding()
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { dockHeight = it.height }
         ) {
-            if (showPlayer) PlayerHost(
-                playerModel, homeModel::refresh, playerExpanded
-            ) { playerExpanded = it }
-            if (showPlayer && showTabs) Spacer(Modifier.height(10.dp))
+            if (showPlayer) MiniPlayer(
+                playback, playerModel.progress, playerModel.imageLoader,
+                onOpen = {
+                    playerDragOffsetPx = Float.NaN
+                    playerExpanded = true
+                },
+                onToggle = playerModel::toggle,
+                onSeek = playerModel::seek,
+                onFavourite = { playerModel.favourite(homeModel::refresh) },
+                onDragStart = {
+                    if (playback.track != null) playerDragOffsetPx = collapsedPlayerOffsetPx
+                },
+                onDragDelta = { dy ->
+                    if (!playerDragOffsetPx.isNaN()) {
+                        playerDragOffsetPx = (playerDragOffsetPx + dy).coerceIn(0f, collapsedPlayerOffsetPx)
+                    }
+                },
+                onDragEnd = { velocityY ->
+                    if (!playerDragOffsetPx.isNaN()) {
+                        val current = playerDragOffsetPx
+                        val open = current < collapsedPlayerOffsetPx * 0.82f || velocityY < -400f
+                        appScope.launch {
+                            val target = if (open) 0f else collapsedPlayerOffsetPx
+                            animate(
+                                initialValue = current,
+                                targetValue = target,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ) { v, _ -> playerDragOffsetPx = v }
+                            playerExpanded = open
+                            playerDragOffsetPx = Float.NaN
+                        }
+                    }
+                },
+                modifier = Modifier.graphicsLayer {
+                    alpha = (1f - playerExpandProgress * 3.5f).coerceIn(0f, 1f)
+                }
+            )
             if (showTabs) {
-                BottomNavigation(
-                    selectedTab = selectedTab,
-                    onTabSelected = { openPlace(it, null) }
-                )
+                Box(Modifier.graphicsLayer { translationY = playerExpandProgress * dockHeight.toFloat() }) {
+                    BottomNavigation(
+                        selectedTab = selectedTab,
+                        onTabSelected = { openPlace(it, null) }
+                    )
+                }
             } else if (showPlayer) {
-                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().background(Color(0xFF212121)).navigationBarsPadding())
             }
         }
         }
@@ -549,6 +645,25 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             )
         }
     }
+        val showPlayerOverlay = !homeState.needsSignIn && homeState.gate == null && accountPage != "account"
+        val overlayPlayback by playerModel.state.collectAsStateWithLifecycle()
+        val overlayCollapsedPx = (rootScreenHeightPx - dockHeight.toFloat()).coerceAtLeast(1f)
+        if (showPlayerOverlay && overlayPlayback.track != null && (playerExpanded || !playerDragOffsetPx.isNaN())) {
+            ExpandedPlayer(
+                overlayPlayback, playerModel.progress, playerModel.imageLoader,
+                onDismiss = {
+                    playerDragOffsetPx = Float.NaN
+                    playerExpanded = false
+                },
+                onToggle = playerModel::toggle, onSeek = playerModel::seek,
+                onPrevious = playerModel::previous, onNext = playerModel::next,
+                onShuffle = playerModel::shuffle, onRepeat = playerModel::repeat,
+                onFavourite = { playerModel.favourite(homeModel::refresh) },
+                onSave = playerModel::saveOnDevice, onQueueItem = playerModel::jumpTo,
+                externalOffsetPx = if (!playerDragOffsetPx.isNaN()) playerDragOffsetPx else null,
+                collapsedOffsetPx = overlayCollapsedPx
+            )
+        }
     }
 }
 
@@ -588,6 +703,8 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
             Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onHome),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            MuifyLogo(Modifier.size(28.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = "Muify",
                 fontSize = 20.sp,
@@ -845,29 +962,39 @@ fun BottomNavigation(
         "Library" to Icons.Filled.LibraryMusic,
         "Downloads" to Icons.Filled.Download
     )
-    val shape = RoundedCornerShape(23.dp)
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .padding(bottom = 7.dp)
-            .height(61.dp)
-            .muifyGlass(shape, heavy = true),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+            .background(Color(0xFF181818))
+            .navigationBarsPadding()
     ) {
-        tabs.forEachIndexed { index, (title, icon) ->
-            val selected = index == selectedTab
-            val color = if (selected) Color(0xFFFFB4D0) else Color.White
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onTabSelected(index) },
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(23.dp))
-                Spacer(Modifier.height(2.dp))
-                Text(title, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(53.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, (title, icon) ->
+                val selected = index == selectedTab
+                val color = if (selected) Color.White else Color(0xFF8E8E8E)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onTabSelected(index) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        title,
+                        color = color,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
             }
         }
     }

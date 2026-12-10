@@ -61,7 +61,8 @@ fun LibraryScreen(
     onBindBack: ((() -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier,
     openedFromOutside: Boolean = false,
-    onLeave: () -> Unit = {}
+    onLeave: () -> Unit = {},
+    onOpenAlbum: ((String, List<HomeTrack>) -> Unit)? = null
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val openedNow = rememberUpdatedState(state.openedTitle)
@@ -233,8 +234,51 @@ fun LibraryScreen(
                     }
                 }
                 items(albums, key = { "album:${it.first}" }) { (name, tracks) ->
-                    LibraryMenuRow(Icons.Outlined.Album, name, tracks.firstOrNull()?.artist.orEmpty().ifBlank { "${tracks.size} songs" }, showDivider = false) {
-                        model.openCollection(name, tracks)
+                    val coverUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+                    val artist = tracks.firstOrNull()?.artist.orEmpty()
+                    val countText = if (tracks.size == 1) "1 song" else "${tracks.size} songs"
+                    val subtitle = if (artist.isNotBlank()) "$artist · $countText" else countText
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .clickable {
+                                if (onOpenAlbum != null) onOpenAlbum(name, tracks)
+                                else model.openCollection(name, tracks)
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = name,
+                            imageLoader = loader,
+                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(raised),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                name,
+                                color = paper,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                subtitle,
+                                color = mist,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowForwardIos,
+                            contentDescription = null,
+                            tint = mist,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }
@@ -245,10 +289,10 @@ fun LibraryScreen(
 @Composable
 private fun GlassChip(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.height(36.dp).muifyGlass(RoundedCornerShape(18.dp)).clickable(onClick = onClick),
+        modifier.height(36.dp).muifyGlass(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = paper, fontSize = 13.sp, maxLines = 1)
+        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -39,6 +39,7 @@ class YouTubeMusicClient(
 ) {
     private data class Cached(val time: Long, val hits: List<MusicSearchHit>)
     private val cache = LruCache<String, Cached>(48)
+    private val albumCache = LruCache<String, Cached>(32)
     private val version = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
     }.format(Date()).let { "1.$it.01.00" }
@@ -79,6 +80,54 @@ class YouTubeMusicClient(
             val hits = parseMusicSearch(response, kind)
             cache.put(key, Cached(SystemClock.elapsedRealtime(), hits))
             hits
+        }
+
+    suspend fun albumTracks(albumName: String, artistName: String): List<MusicSearchHit> =
+        withContext(Dispatchers.Default) {
+            val cleanAlbum = albumName.trim()
+            if (cleanAlbum.isBlank()) return@withContext emptyList()
+            val cleanArtist = artistName.trim().takeUnless { it.equals("Unknown artist", ignoreCase = true) }.orEmpty()
+            val key = "${cleanAlbum.lowercase(Locale.ROOT)}|${cleanArtist.lowercase(Locale.ROOT)}"
+            albumCache.get(key)?.takeIf { SystemClock.elapsedRealtime() - it.time < 15 * 60_000 }
+                ?.let { return@withContext it.hits }
+            val query = listOf(cleanAlbum, cleanArtist).filter { it.isNotBlank() }.joinToString(" ")
+            val albumHits = search(query, MusicSearchKind.ALBUM)
+            val bestAlbum = albumHits.firstOrNull {
+                it.title.equals(cleanAlbum, ignoreCase = true) &&
+                    (cleanArtist.isBlank() || it.artist.contains(cleanArtist, ignoreCase = true))
+            } ?: albumHits.firstOrNull { it.title.equals(cleanAlbum, ignoreCase = true) }
+                ?: albumHits.firstOrNull()
+                ?: return@withContext emptyList()
+            val browseId = bestAlbum.albumId.ifBlank { bestAlbum.id }
+            if (browseId.isBlank()) return@withContext emptyList()
+            val body = buildJsonObject {
+                putJsonObject("context") {
+                    putJsonObject("client") {
+                        put("clientName", "WEB_REMIX")
+                        put("clientVersion", version)
+                        put("hl", "en")
+                        put("gl", Locale.getDefault().country.takeIf { it.length == 2 } ?: "US")
+                        visitorData?.let { put("visitorData", it) }
+                    }
+                    putJsonObject("user") {}
+                }
+                put("browseId", browseId)
+            }
+            val request = Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/browse?alt=json")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                .header("Origin", "https://music.youtube.com")
+                .header("X-Youtube-Client-Name", "67")
+                .header("X-Youtube-Client-Version", version)
+                .apply { visitorData?.let { header("X-Goog-Visitor-Id", it) } }
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val response = execute(request)
+            response.obj("responseContext")?.str("visitorData")?.let { visitorData = it }
+            val parsed = parseAlbumBrowse(response, bestAlbum.title.ifBlank { cleanAlbum }, bestAlbum.artist.ifBlank { cleanArtist }, bestAlbum.thumbnail)
+            if (parsed.isNotEmpty()) {
+                albumCache.put(key, Cached(SystemClock.elapsedRealtime(), parsed))
+            }
+            parsed
         }
 
     private suspend fun execute(request: Request): JsonObject = suspendCancellableCoroutine { continuation ->
@@ -124,6 +173,38 @@ internal fun parseMusicSearch(root: JsonObject, kind: MusicSearchKind): List<Mus
     }
     visit(root["contents"] ?: return emptyList())
     return hits.values.take(if (kind == MusicSearchKind.SONG) 20 else 8)
+}
+
+internal fun parseAlbumBrowse(
+    root: JsonObject,
+    albumTitle: String,
+    fallbackArtist: String,
+    albumThumb: String?
+): List<MusicSearchHit> {
+    val hits = LinkedHashMap<String, MusicSearchHit>()
+    fun visit(element: JsonElement) {
+        when (element) {
+            is JsonArray -> element.forEach(::visit)
+            is JsonObject -> {
+                val row = element.obj("musicResponsiveListItemRenderer")
+                if (row == null) {
+                    element.values.forEach(::visit)
+                } else {
+                    parseMusicRow(row, MusicSearchKind.SONG)?.let { parsed ->
+                        val enriched = parsed.copy(
+                            artist = parsed.artist.ifBlank { fallbackArtist },
+                            thumbnail = parsed.thumbnail ?: albumThumb,
+                            album = parsed.album.ifBlank { albumTitle }
+                        )
+                        hits.putIfAbsent(enriched.id, enriched)
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
+    visit(root["contents"] ?: return emptyList())
+    return hits.values.take(60)
 }
 
 private fun parseMusicRow(row: JsonObject, kind: MusicSearchKind): MusicSearchHit? {

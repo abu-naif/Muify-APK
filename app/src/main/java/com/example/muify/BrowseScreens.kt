@@ -146,12 +146,12 @@ fun DownloadsScreen(
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     filters.forEach { label ->
                         val selected = filter == label
-                        val shape = RoundedCornerShape(18.dp)
+                        val shape = RoundedCornerShape(8.dp)
                         Box(
-                            Modifier.then(if (selected) Modifier.background(Color.White.copy(alpha = 0.16f), shape) else Modifier.muifyGlass(shape))
+                            Modifier.then(if (selected) Modifier.clip(shape).background(Color.White) else Modifier.muifyGlass(shape))
                                 .clickable { filter = label }
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) { Text(label, color = browseText, fontSize = 13.sp) }
+                        ) { Text(label, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
                     }
                 }
             }
@@ -577,13 +577,13 @@ private fun SearchResultHeader(
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("All", "Songs", "Albums", "Artists", "Playlists").forEach { label ->
             val selected = category == label
-            val shape = RoundedCornerShape(18.dp)
+            val shape = RoundedCornerShape(8.dp)
             Box(
-                Modifier.then(if (selected) Modifier.background(Color.White.copy(alpha = 0.16f), shape) else Modifier.muifyGlass(shape))
+                Modifier.then(if (selected) Modifier.clip(shape).background(Color.White) else Modifier.muifyGlass(shape))
                     .clickable { onCategory(label) }
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text(label, color = browseText, fontSize = 14.sp)
+                Text(label, color = if (selected) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -614,12 +614,12 @@ private fun SearchField(
                 }
             }
         },
-        shape = CircleShape,
+        shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = Color.White.copy(alpha = 0.16f),
-            unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-            focusedContainerColor = Color(0xFF242126),
-            unfocusedContainerColor = Color(0xFF242126),
+            unfocusedBorderColor = Color.White.copy(alpha = 0.09f),
+            focusedContainerColor = Color(0xFF212121),
+            unfocusedContainerColor = Color(0xFF212121),
             focusedTextColor = browseText,
             unfocusedTextColor = browseText,
             focusedPlaceholderColor = browseMuted,
