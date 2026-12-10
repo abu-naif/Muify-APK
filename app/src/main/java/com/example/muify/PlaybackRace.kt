@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal const val RACE_BUFFER_MS = 800L
+internal const val RACE_BUFFER_MS = 500L
 
 @UnstableApi
 internal class PlaybackRace(context: Context, private val allocator: Allocator) {

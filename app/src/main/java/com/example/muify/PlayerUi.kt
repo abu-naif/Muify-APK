@@ -458,22 +458,32 @@ fun ExpandedPlayer(
                         }
                     }
                     Spacer(Modifier.height(headerGap))
-                    val artworkContext = LocalContext.current
-                    val artworkPx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1) }
-                    val cover = remember(artworkContext, track.artworkUrl, artworkPx) {
-                        ImageRequest.Builder(artworkContext)
-                            .data(track.artworkUrl)
-                            .size(artworkPx)
-                            .scale(Scale.FILL)
-                            .precision(Precision.EXACT)
-                            .decoderDispatcher(artworkDecodeDispatcher)
-                            .build()
+                    if (BuildConfig.PLAYER_TERMINAL_MODE) {
+                        PlaybackTerminalView(
+                            Modifier
+                                .size(artSize)
+                                .align(Alignment.CenterHorizontally)
+                                .clip(RoundedCornerShape(18.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                        )
+                    } else {
+                        val artworkContext = LocalContext.current
+                        val artworkPx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1) }
+                        val cover = remember(artworkContext, track.artworkUrl, artworkPx) {
+                            ImageRequest.Builder(artworkContext)
+                                .data(track.artworkUrl)
+                                .size(artworkPx)
+                                .scale(Scale.FILL)
+                                .precision(Precision.EXACT)
+                                .decoderDispatcher(artworkDecodeDispatcher)
+                                .build()
+                        }
+                        AsyncImage(cover, contentDescription = track.title, imageLoader = loader,
+                            modifier = Modifier.size(artSize)
+                                .align(Alignment.CenterHorizontally)
+                                .clip(RoundedCornerShape(18.dp)).background(Color.Black),
+                            contentScale = ContentScale.Crop)
                     }
-                    AsyncImage(cover, contentDescription = track.title, imageLoader = loader,
-                        modifier = Modifier.size(artSize)
-                            .align(Alignment.CenterHorizontally)
-                            .clip(RoundedCornerShape(18.dp)).background(Color.Black),
-                        contentScale = ContentScale.Crop)
                     Spacer(Modifier.height(titleGap))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

@@ -13,11 +13,10 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheEvictor
-import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -41,6 +40,21 @@ object MuifyBackend {
     }
     val repository: HomeRepository
         get() = checkNotNull(instance) { "MuifyBackend must be initialized by MainActivity first." }
+}
+
+@UnstableApi
+internal object ExoAudioCache {
+    private const val MAX_CACHE_BYTES = 150L * 1024 * 1024
+    @Volatile private var instance: SimpleCache? = null
+
+    fun get(context: android.content.Context): SimpleCache =
+        instance ?: synchronized(this) {
+            instance ?: SimpleCache(
+                File(context.applicationContext.cacheDir, "exo_audio_cache"),
+                LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
+                StandaloneDatabaseProvider(context.applicationContext)
+            ).also { instance = it }
+        }
 }
 
 @UnstableApi
@@ -69,7 +83,6 @@ class PlaybackService : MediaSessionService() {
     private var hybridPlayback: HybridPlaybackCoordinator? = null
     private var listenGeneration = 0
     @Volatile private var listenedSeconds = 0.0
-    private val evictor = PinnedLeastRecentlyUsedEvictor(512L * 1024 * 1024)
 
     override fun onCreate() {
         super.onCreate()
@@ -77,15 +90,7 @@ class PlaybackService : MediaSessionService() {
         scope.launch(Dispatchers.IO) { runCatching { NewPipeAudioResolver.warmUp() } }
         val repository = MuifyBackend.repository
         val saved = PlaybackStore.read(this)
-        saved?.items?.getOrNull(saved.index)?.mediaId?.let { current ->
-            val next = saved.items.getOrNull(saved.index + 1)?.mediaId
-            evictor.pinnedKeys = setOfNotNull(trackCacheKey(current), next?.let(::trackCacheKey))
-        }
-        val cache = SimpleCache(
-            File(filesDir, "stream-cache"),
-            evictor,
-            StandaloneDatabaseProvider(this)
-        )
+        val cache = ExoAudioCache.get(this)
         streamCache = cache
         val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(repository.client))
             .setTransferListener(object : androidx.media3.datasource.TransferListener {
@@ -110,24 +115,37 @@ class PlaybackService : MediaSessionService() {
                 spec.withUri(uri)
             }
         }
+        fun isLocallyCached(id: String): Boolean {
+            val offline = OfflineTracks.file(this, id)
+            if (offline.isFile && offline.length() > 0) return true
+            val length = ContentMetadata.getContentLength(cache.getContentMetadata(id))
+            return length > 0 && cache.isCached(id, 0, length)
+        }
         fun cacheCandidate(id: String): androidx.media3.datasource.DataSource.Factory? {
             val offline = OfflineTracks.file(this, id)
             if (offline.isFile && offline.length() > 0) {
                 return ResolvingDataSource.Factory(upstream) { it.withUri(Uri.fromFile(offline)) }
             }
-            val key = trackCacheKey(id)
-            val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
-            if (length <= 0 || !cache.isCached(key, 0, length)) return null
+            val length = ContentMetadata.getContentLength(cache.getContentMetadata(id))
+            if (length <= 0 || !cache.isCached(id, 0, length)) return null
             return androidx.media3.datasource.DataSource.Factory {
                 val source = CacheDataSource.Factory().setCache(cache).setCacheWriteDataSinkFactory(null).createDataSource()
                 object : androidx.media3.datasource.DataSource by source {
                     override fun open(dataSpec: DataSpec): Long =
-                        source.open(dataSpec.buildUpon().setKey(key).build())
+                        source.open(dataSpec.buildUpon().setKey(id).build())
                 }
             }
         }
-        fun serverCandidate(id: String): androidx.media3.datasource.DataSource.Factory =
-            ResolvingDataSource.Factory(upstream) { it.withUri(Uri.parse(repository.streamUrl(id))) }
+        fun serverCandidate(id: String, streamUrl: String?): androidx.media3.datasource.DataSource.Factory {
+            val targetUrl = streamUrl?.takeIf { it.isNotBlank() } ?: repository.streamUrl(id)
+            val directUpstream = ResolvingDataSource.Factory(upstream) { spec ->
+                spec.buildUpon().setUri(Uri.parse(targetUrl)).setKey(id).build()
+            }
+            return CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(directUpstream)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }
 
         val cached = CacheDataSource.Factory()
             .setCache(cache)
@@ -151,7 +169,8 @@ class PlaybackService : MediaSessionService() {
             .build()
         val hybrid = HybridPlaybackCoordinator(this, repository, scope, File(cacheDir, "hybrid"), loadControl.allocator,
             ::cacheCandidate, ::serverCandidate,
-            packageName.endsWith(".benchmark") || applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) { id ->
+            packageName.endsWith(".benchmark") || packageName.endsWith(".phoneonly") ||
+                applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) { id ->
             if (historyTrackId != id) startHistory(player, id)
         }
         hybridPlayback = hybrid
@@ -182,6 +201,7 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (hybrid.installing) return
+                recommendations?.cancelPrepare()
                 hybrid.retain(player, mediaItem?.localConfiguration?.uri)
                 if (recommendations?.applying == true) return
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) hybrid.trackChanged(mediaItem)
@@ -192,6 +212,20 @@ class PlaybackService : MediaSessionService() {
                 if (!restoring) PlaybackStore.write(this@PlaybackService, player)
                 val current = player.currentMediaItem
                 if (current?.isMuifyTrack() != true) return
+                if (!restoring && !current.isPendingTrack() && current.localConfiguration?.uri?.host != "race") {
+                    val currentId = current.libraryId()
+                    val currentIndex = player.currentMediaItemIndex
+                    if (currentId != null && current.catalogVideoId().length == 11 && currentIndex in 0 until player.mediaItemCount) {
+                        scope.launch {
+                            val localReady = withContext(Dispatchers.IO) { isLocallyCached(currentId) }
+                            if (!localReady && player.currentMediaItem == current && player.currentMediaItemIndex == currentIndex) {
+                                val racing = current.forPlaybackRace(System.nanoTime())
+                                player.replaceMediaItem(currentIndex, racing)
+                                player.prepare()
+                            }
+                        }
+                    }
+                }
                 pinAround(player)
                 val id = current.libraryId()
                 if (id != null) startHistory(player, id)
@@ -214,7 +248,11 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady) recommendations?.onPlaying()
+                if (playWhenReady) {
+                    recommendations?.onPlaying()
+                } else {
+                    recommendations?.cancelPrepare()
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -329,14 +367,7 @@ class PlaybackService : MediaSessionService() {
 
     private var cacheReaders: CacheDataSource.Factory? = null
 
-    private fun pinAround(player: Player) {
-        val current = player.currentMediaItem?.takeIf { it.isMuifyTrack() }?.libraryId()
-        val nextIndex = player.nextMediaItemIndex
-        val next = if (nextIndex != C.INDEX_UNSET) {
-            player.getMediaItemAt(nextIndex).takeIf { it.isMuifyTrack() }?.libraryId()
-        } else null
-        evictor.pinnedKeys = setOfNotNull(current?.let(::trackCacheKey), next?.let(::trackCacheKey))
-    }
+    private fun pinAround(player: Player) = Unit
 
     private fun cancelCaching() {
         wholeJob?.cancel()
@@ -409,7 +440,8 @@ class PlaybackService : MediaSessionService() {
     private suspend fun writeWholeSong(id: String) {
         val readers = cacheReaders ?: return
         val dataSource = readers.createDataSource()
-        val writer = CacheWriter(dataSource, DataSpec(Uri.parse(trackCacheKey(id))), null, null)
+        val spec = DataSpec.Builder().setUri(Uri.parse(trackCacheKey(id))).setKey(id).build()
+        val writer = CacheWriter(dataSource, spec, null, null)
         try {
             suspendCancellableCoroutine { continuation ->
                 continuation.invokeOnCancellation { writer.cancel() }
@@ -496,53 +528,8 @@ class PlaybackService : MediaSessionService() {
         session?.run { player.release(); release() }
         session = null
         hasSession = false
-        streamCache?.release()
         streamCache = null
         scope.cancel()
         super.onDestroy()
-    }
-}
-
-/** Drops the oldest cached audio, but never the song that is loaded or the one being prefetched. */
-@UnstableApi
-private class PinnedLeastRecentlyUsedEvictor(private val maxBytes: Long) : CacheEvictor {
-    private val spans = java.util.TreeSet(compareBy<CacheSpan>({ it.lastTouchTimestamp }, { it.key }, { it.position }))
-    private var currentSize = 0L
-    @Volatile var pinnedKeys: Set<String> = emptySet()
-
-    override fun requiresCacheSpanTouches(): Boolean = true
-    override fun onCacheInitialized() {}
-
-    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
-        if (length != C.LENGTH_UNSET.toLong()) evict(cache, length)
-    }
-
-    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        spans.add(span)
-        currentSize += span.length
-        evict(cache, 0)
-    }
-
-    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
-        spans.remove(span)
-        currentSize -= span.length
-    }
-
-    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        onSpanRemoved(cache, oldSpan)
-        onSpanAdded(cache, newSpan)
-    }
-
-    private fun evict(cache: Cache, needed: Long) {
-        val protected = pinnedKeys
-        while (currentSize + needed > maxBytes) {
-            val victim = spans.firstOrNull { it.key !in protected } ?: return
-            try {
-                cache.removeSpan(victim)
-            } catch (_: Cache.CacheException) {
-                spans.remove(victim)
-                return
-            }
-        }
     }
 }

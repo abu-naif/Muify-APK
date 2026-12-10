@@ -63,6 +63,7 @@ android {
             configString(if (requestedResolver == "NATIVE_DIRECT") "SERVER_RESOLVED" else requestedResolver))
         buildConfigField("boolean", "NATIVE_DIRECT_ENABLED", "false")
         buildConfigField("String", "NATIVE_DIRECT_CONFIGURATION", configString(""))
+        buildConfigField("boolean", "PLAYER_TERMINAL_MODE", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testProguardFiles("proguard-test.pro")
     }
@@ -77,9 +78,12 @@ android {
             )
         }
         create("phoneOnly") {
-            initWith(getByName("debug"))
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".phoneonly"
-            matchingFallbacks += "debug"
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "PLAYER_TERMINAL_MODE", "true")
             buildConfigField("String", "NATIVE_DIRECT_CONFIGURATION", configString(publicDirectConfiguration()))
         }
         create("benchmark") {

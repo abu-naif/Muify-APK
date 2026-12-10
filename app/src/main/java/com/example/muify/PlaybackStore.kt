@@ -109,8 +109,10 @@ internal fun HomeTrack.toPlaybackItem(playlistName: String? = null): MediaItem =
     favourite = favourite,
     videoId = videoId.orEmpty(),
     suggested = false,
-    pending = id.isBlank(),
-    playlistName = playlistName
+    pending = id.isBlank() || status != "ready",
+    playlistName = playlistName,
+    streamUrl = streamUrl,
+    status = status
 )
 
 internal fun playbackMediaItem(
@@ -124,13 +126,15 @@ internal fun playbackMediaItem(
     videoId: String,
     suggested: Boolean,
     pending: Boolean,
-    playlistName: String? = null
+    playlistName: String? = null,
+    streamUrl: String? = null,
+    status: String = if (pending || id.isBlank()) "pending" else "ready"
 ): MediaItem {
     val video = videoId.takeIf { it.length == 11 }.orEmpty()
     val waiting = pending || id.isBlank()
     val itemId = if (waiting) "pending:$video" else id
     val uri = if (waiting) "muify://pending/${Uri.encode(video)}" else trackCacheKey(id)
-    return MediaItem.Builder()
+    val builder = MediaItem.Builder()
         .setMediaId(itemId)
         .setUri(uri)
         .setMediaMetadata(
@@ -146,10 +150,13 @@ internal fun playbackMediaItem(
                     if (!playlistName.isNullOrBlank()) putString("playlistName", playlistName)
                     putString("videoId", video)
                     putBoolean("suggested", suggested)
+                    if (!streamUrl.isNullOrBlank()) putString("streamUrl", streamUrl)
+                    if (status.isNotBlank()) putString("status", status)
                 })
                 .build()
         )
-        .build()
+    if (!waiting) builder.setCustomCacheKey(id)
+    return builder.build()
 }
 
 internal const val PLAYBACK_TAP_TIME = "muify.playbackTapTime"
@@ -203,6 +210,13 @@ internal fun MediaItem.albumName(): String =
 internal fun MediaItem.storedDurationMs(): Long =
     mediaMetadata.extras?.getLong("duration") ?: 0L
 
+internal fun MediaItem.storedStreamUrl(): String? =
+    mediaMetadata.extras?.getString("streamUrl")?.takeIf { it.isNotBlank() }
+
+internal fun MediaItem.storedStatus(): String =
+    mediaMetadata.extras?.getString("status")?.takeIf { it.isNotBlank() }
+        ?: if (libraryId() != null) "ready" else "pending"
+
 private fun MediaItem.toJson() = buildJsonObject {
     val meta = mediaMetadata
     val needsResolution = localConfiguration?.uri?.host == "hybrid" || mediaId.startsWith(DIRECT_MEDIA_ID_PREFIX)
@@ -216,6 +230,8 @@ private fun MediaItem.toJson() = buildJsonObject {
     playlistName()?.let { put("playlistName", it) }
     put("videoId", catalogVideoId())
     put("suggested", isSuggestedTrack())
+    storedStreamUrl()?.let { put("streamUrl", it) }
+    put("status", storedStatus())
 }
 
 private fun JsonObject.toMediaItem(): MediaItem {
@@ -235,7 +251,9 @@ private fun JsonObject.toMediaItem(): MediaItem {
         videoId = videoId,
         suggested = this["suggested"]?.jsonPrimitive?.booleanOrNull ?: false,
         pending = pending,
-        playlistName = this["playlistName"]?.jsonPrimitive?.contentOrNull
+        playlistName = this["playlistName"]?.jsonPrimitive?.contentOrNull,
+        streamUrl = this["streamUrl"]?.jsonPrimitive?.contentOrNull,
+        status = this["status"]?.jsonPrimitive?.contentOrNull ?: if (pending) "pending" else "ready"
     )
 }
 

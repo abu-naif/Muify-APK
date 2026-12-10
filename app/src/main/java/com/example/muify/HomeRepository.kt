@@ -66,7 +66,8 @@ data class AppSettingsInfo(
 data class HistoryEntry(val id: String, val listenedSeconds: Double, val track: HomeTrack)
 data class RecommendedSong(
     val videoId: String, val trackId: String?, val title: String, val artist: String,
-    val album: String, val durationMs: Long, val artworkUrl: String?, val status: String
+    val album: String, val durationMs: Long, val artworkUrl: String?, val status: String,
+    val streamUrl: String? = null
 )
 data class HomeHero(val title: String, val subtitle: String, val kicker: String, val tracks: List<HomeTrack>)
 data class HomeShelf(val title: String, val subtitle: String, val artworkUrl: String?)
@@ -715,7 +716,8 @@ class HomeRepository(context: Context? = null) {
             album = track?.text("album") ?: item.text("album").orEmpty(),
             durationMs = (seconds.coerceAtLeast(0.0) * 1000).toLong(),
             artworkUrl = artwork(track?.text("artworkUrl") ?: item.text("thumbnail")),
-            status = track?.text("status") ?: item.text("status") ?: "external"
+            status = track?.text("status") ?: item.text("status") ?: "external",
+            streamUrl = artwork(track?.text("streamUrl") ?: item.text("streamUrl"))
         )
     }
 

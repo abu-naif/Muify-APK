@@ -25,11 +25,13 @@ internal class NativeStartupGate(
 
 @UnstableApi
 internal class NativeStartupLoadControl(
-    minBufferMs: Int = 30_000,
-    maxBufferMs: Int = 120_000
+    minBufferMs: Int = 15_000,
+    maxBufferMs: Int = 50_000,
+    bufferForPlaybackMs: Int = 500,
+    bufferForPlaybackAfterRebufferMs: Int = 1_500
 ) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
-    minBufferMs, maxBufferMs, 1_000, 2_000,
+    minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs,
     DEFAULT_TARGET_BUFFER_BYTES, minBufferMs < 30_000 || DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
     DEFAULT_BACK_BUFFER_DURATION_MS, DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME
 ) {

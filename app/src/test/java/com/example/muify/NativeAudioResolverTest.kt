@@ -222,10 +222,7 @@ class NativeAudioResolverTest {
             assertEquals(DirectPlayerAudioExtractor.Failure.TIMEOUT, timeout.failure)
             assertEquals(beforeCancellation, upstreamRequests.get())
             upstreamRequests.set(0)
-            assertEquals(status(), api.prepare(video, listOf("m4a/aac"), UUID.randomUUID(), true))
-            assertEquals("2", preparePayload.get()["hybridVersion"]?.jsonPrimitive?.content)
-            assertEquals("true", preparePayload.get()["nativeExtractionSupported"]?.jsonPrimitive?.content)
-            api.prepare(video, listOf("m4a/aac"), UUID.randomUUID())
+            assertEquals(status(), api.prepare(video, listOf("m4a/aac"), UUID.randomUUID()))
             assertEquals("1", preparePayload.get()["hybridVersion"]?.jsonPrimitive?.content)
             assertNull(preparePayload.get()["nativeExtractionSupported"])
 

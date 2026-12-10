@@ -59,14 +59,30 @@ private fun TerminalLines(lines: List<String>, modifier: Modifier) {
         if (atBottom) scroll.scrollTo(scroll.maxValue)
         previousMax = scroll.maxValue
     }
-    Column(modifier.background(Color(0xFF131819))) {
+    Column(modifier.background(Color(0xFF0E1314))) {
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF161E20)).padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text(
+                "PLAYBACK TERMINAL",
+                color = Color(0xFF8BB896),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                enabled = lines.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                onClick = {
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                        ClipData.newPlainText("Muify playback diagnostics", lines.joinToString("\n")))
+                }
+            ) { Text("Copy", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+        }
         SelectionContainer(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(12.dp)) {
             Text(lines.joinToString("\n").ifBlank { "Playback diagnostics will appear here." },
-                color = Color(0xFFB7E5BF), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                color = Color(0xFFB7E5BF), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
         }
-        TextButton(enabled = lines.isNotEmpty(), onClick = {
-            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                ClipData.newPlainText("Muify playback diagnostics", lines.joinToString("\n")))
-        }) { Text("Copy output") }
     }
 }

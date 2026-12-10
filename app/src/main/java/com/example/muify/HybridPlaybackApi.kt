@@ -20,14 +20,13 @@ internal class HybridPlaybackApi(private val origin: HttpUrl, authenticatedClien
         .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE).build()
 
     suspend fun prepare(
-        videoId: String, formats: List<String>, requestId: UUID, nativeExtractionSupported: Boolean = false
+        videoId: String, formats: List<String>, requestId: UUID
     ): JsonObject {
         require(videoId.matches(Regex("[A-Za-z0-9_-]{11}")))
         return request("POST", "/api/playback/prepare/$videoId", buildJsonObject {
             put("requestId", requestId.toString())
             put("client", "android")
-            put("hybridVersion", if (nativeExtractionSupported) 2 else 1)
-            if (nativeExtractionSupported) put("nativeExtractionSupported", true)
+            put("hybridVersion", 1)
             put("supportedRepresentations", JsonArray(formats.map(::JsonPrimitive)))
         })
     }

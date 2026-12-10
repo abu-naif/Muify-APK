@@ -289,6 +289,7 @@ private fun RecommendedSong.asHomeTrack(loved: Set<String>): HomeTrack {
         artworkUrl = artworkUrl,
         favourite = libraryId.isNotBlank() && libraryId in loved,
         duration = durationMs,
+        streamUrl = if (libraryId.isNotBlank()) streamUrl else null,
         videoId = videoId,
         status = if (libraryId.isNotBlank()) "ready" else status.ifBlank { "external" },
         album = album

@@ -69,7 +69,7 @@ internal class RecommendationController(
         if (mark != null && mark.durationSec <= 0 && durationMs > 0) {
             cursor = mark.copy(durationSec = durationMs / 1000.0)
         }
-        if (player.playWhenReady || player.currentMediaItem?.isPendingTrack() == true) maybePrepare()
+        if (player.playWhenReady) maybePrepare()
         maybeFill()
     }
 
@@ -85,6 +85,14 @@ internal class RecommendationController(
         noteSchedule()
         maybePrepare()
         maybeFill()
+    }
+
+    fun cancelPrepare() {
+        prepareJob?.cancel()
+        prepareJob = null
+        preparingVideoId = null
+        preparingCurrent = false
+        prepareRetryAt = 0L
     }
 
     /** Drop work that belonged to the previous queue before a manual replacement starts. */
@@ -148,8 +156,10 @@ internal class RecommendationController(
         cursor = current?.takeIf { it.isMuifyTrack() }?.let { markOf(it, source) }
         lastIndex = player.currentMediaItemIndex
         noteSchedule()
-        if (current?.isPendingTrack() == true) prepareIndex(player.currentMediaItemIndex)
-        else maybePrepare()
+        if (player.playWhenReady) {
+            if (current?.isPendingTrack() == true) prepareIndex(player.currentMediaItemIndex)
+            else maybePrepare()
+        }
         maybeFill()
     }
 
@@ -258,7 +268,9 @@ internal class RecommendationController(
                 favourite = false,
                 videoId = song.videoId,
                 suggested = true,
-                pending = !playable
+                pending = !playable,
+                streamUrl = if (playable) song.streamUrl else null,
+                status = song.status
             )
         }
         val shuffled = player.shuffleModeEnabled
