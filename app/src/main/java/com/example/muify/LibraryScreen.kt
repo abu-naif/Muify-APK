@@ -1,6 +1,7 @@
 package com.example.muify
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -158,29 +161,51 @@ fun LibraryScreen(
                 item(key = "placeholder") { LibraryPlaceholder() }
             } else if (showMenu && !state.needsSignIn) {
                 item(key = "chips") {
+                    Spacer(Modifier.height(2.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "Playlists" to Icons.AutoMirrored.Outlined.QueueMusic,
-                            "Albums" to Icons.Outlined.Album,
-                            "Artists" to Icons.Outlined.Person,
-                            "Songs" to Icons.Outlined.MusicNote
-                        ).forEach { (label, icon) ->
-                            GlassChip(label, icon, Modifier.weight(1f)) { onCategory(label) }
+                        listOf("Playlists", "Albums", "Artists", "Songs").forEachIndexed { index, label ->
+                            LibraryCategoryPill(
+                                label = label,
+                                highlighted = index == 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onCategory(label) }
+                            )
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
                 }
                 item(key = "liked-row") {
-                    LibraryMenuRow(Icons.Outlined.FavoriteBorder, "Liked Songs", "${state.favourites.size} songs", showDivider = false) {
-                        onCategory("Liked")
-                    }
+                    LibraryCardRow(
+                        icon = Icons.Filled.Favorite,
+                        iconTint = pink,
+                        badgeColor = pink.copy(alpha = 0.14f),
+                        title = "Liked Songs",
+                        subtitle = "${state.favourites.size} songs",
+                        onClick = { onCategory("Liked") }
+                    )
                 }
                 item(key = "downloads-row") {
-                    LibraryMenuRow(Icons.Outlined.Download, "Downloads", "Saved on this phone", showDivider = false, onClick = onDownloads)
+                    LibraryCardRow(
+                        icon = Icons.Outlined.Download,
+                        iconTint = paper,
+                        badgeColor = raised,
+                        title = "Downloads",
+                        subtitle = "Saved on this phone",
+                        onClick = onDownloads
+                    )
                 }
                 item(key = "history-row") {
-                    LibraryMenuRow(Icons.Outlined.History, "Recently Played", "Listening history", showDivider = false, onClick = onHistory)
+                    LibraryCardRow(
+                        icon = Icons.Outlined.Schedule,
+                        iconTint = paper,
+                        badgeColor = raised,
+                        title = "Recently Played",
+                        subtitle = "History",
+                        onClick = onHistory
+                    )
                 }
                 item(key = "playlist-heading") {
+                    Spacer(Modifier.height(8.dp))
                     Text("Your Playlists", color = paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
                 if (state.playlists.isEmpty()) {
@@ -288,12 +313,69 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun GlassChip(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+private fun LibraryCategoryPill(
+    label: String,
+    highlighted: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
     Box(
-        modifier.height(36.dp).muifyGlass(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+        modifier
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(if (highlighted) pink else card)
+            .then(
+                if (highlighted) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+            )
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(
+            label,
+            color = if (highlighted) MuifyColors.OnAccent else paper,
+            fontSize = 13.sp,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun LibraryCardRow(
+    icon: ImageVector,
+    iconTint: Color,
+    badgeColor: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(card)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(badgeColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = paper, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -327,26 +409,21 @@ private fun LibraryMenuRow(
 @Composable
 private fun PlaylistRow(playlist: LibraryPlaylist, loader: ImageLoader, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(64.dp).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
             model = playlist.artworkUrl,
             contentDescription = null,
             imageLoader = loader,
-            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(raised),
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(raised),
             contentScale = ContentScale.Crop
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(playlist.name, color = paper, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${playlist.count} songs", color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).background(Color.White),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Outlined.PlayArrow, contentDescription = "Open ${playlist.name}", tint = Color.Black, modifier = Modifier.size(18.dp))
+            Text(playlist.name, color = paper, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Text("${playlist.count} songs", color = mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

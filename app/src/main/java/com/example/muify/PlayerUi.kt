@@ -1,11 +1,17 @@
 package com.example.muify
 
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.animation.core.spring
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlin.math.abs
 import androidx.compose.foundation.Canvas
@@ -413,6 +419,17 @@ fun ExpandedPlayer(
             }
         }
     }
+        val backdropContext = LocalContext.current
+        var dynamicTopColor by remember { mutableStateOf(MuifyColors.ExpandedPlayerTop) }
+        LaunchedEffect(track.artworkUrl) {
+            val extracted = extractDominantBackdropColor(backdropContext, loader, track.artworkUrl)
+            dynamicTopColor = extracted ?: MuifyColors.ExpandedPlayerTop
+        }
+        val animatedTopColor by animateColorAsState(
+            targetValue = dynamicTopColor,
+            animationSpec = tween(durationMillis = 420),
+            label = "playerDynamicTopBg"
+        )
         val playerBackdrop = rememberLayerBackdrop()
         CompositionLocalProvider(LocalMuifyBackdrop provides playerBackdrop) {
         Box(
@@ -439,9 +456,17 @@ fun ExpandedPlayer(
                 }
                 .drawBehind {
                     val p = expandProgress().coerceIn(0f, 1f)
-                    val topBg = lerpColor(MuifyColors.FlatHeavyFill, MuifyColors.ExpandedPlayerTop, p)
+                    val topBg = lerpColor(MuifyColors.FlatHeavyFill, animatedTopColor, p)
+                    val midTarget = lerpColor(animatedTopColor, playerBackground, 0.62f)
+                    val midBg = lerpColor(MuifyColors.FlatHeavyFill, midTarget, p)
                     val bottomBg = lerpColor(MuifyColors.FlatHeavyFill, playerBackground, p)
-                    drawRect(Brush.verticalGradient(listOf(topBg, bottomBg)))
+                    drawRect(
+                        Brush.verticalGradient(
+                            0.00f to topBg,
+                            0.48f to midBg,
+                            1.00f to bottomBg
+                        )
+                    )
                 }
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .onSizeChanged { viewportHeight = it.height }
@@ -1191,6 +1216,99 @@ internal fun MorphingPlayerArtwork(
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
         )
+    }
+}
+
+private val artworkTintCache = ConcurrentHashMap<String, Color>()
+
+private suspend fun extractDominantBackdropColor(
+    context: android.content.Context,
+    loader: ImageLoader,
+    artworkUrl: String?
+): Color? {
+    val url = artworkUrl?.takeIf { it.isNotBlank() } ?: return null
+    artworkTintCache[url]?.let { return it }
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val request = ImageRequest.Builder(context)
+                .data(url)
+                .size(32)
+                .scale(Scale.FILL)
+                .precision(Precision.INEXACT)
+                .allowHardware(false)
+                .build()
+            val drawable = loader.execute(request).drawable as? BitmapDrawable ?: return@runCatching null
+            val bitmap = drawable.bitmap ?: return@runCatching null
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return@runCatching null
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val hsv = FloatArray(3)
+            val hueBuckets = FloatArray(36)
+            val satSums = FloatArray(36)
+            val valSums = FloatArray(36)
+            val weightSums = FloatArray(36)
+            var fallbackR = 0L
+            var fallbackG = 0L
+            var fallbackB = 0L
+            var fallbackCount = 0
+            for (px in pixels) {
+                val a = (px ushr 24) and 0xFF
+                if (a < 180) continue
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                android.graphics.Color.RGBToHSV(r, g, b, hsv)
+                val sat = hsv[1]
+                val v = hsv[2]
+                if (v in 0.10f..0.95f) {
+                    fallbackR += r
+                    fallbackG += g
+                    fallbackB += b
+                    fallbackCount++
+                }
+                if (sat >= 0.16f && v in 0.15f..0.92f) {
+                    val bucket = ((hsv[0] / 10f).toInt()).coerceIn(0, 35)
+                    val weight = sat * sat * (0.4f + 0.6f * v)
+                    hueBuckets[bucket] += weight
+                    satSums[bucket] += sat * weight
+                    valSums[bucket] += v * weight
+                    weightSums[bucket] += weight
+                }
+            }
+            var bestBucket = -1
+            var bestWeight = 0f
+            for (i in 0 until 36) {
+                if (hueBuckets[i] > bestWeight) {
+                    bestWeight = hueBuckets[i]
+                    bestBucket = i
+                }
+            }
+            val resultColor = if (bestBucket >= 0 && weightSums[bestBucket] > 0f) {
+                val avgSat = (satSums[bestBucket] / weightSums[bestBucket]).coerceIn(0.28f, 0.72f)
+                val avgVal = (valSums[bestBucket] / weightSums[bestBucket]).coerceIn(0.22f, 0.34f)
+                val outHsv = floatArrayOf(bestBucket * 10f + 5f, avgSat, avgVal)
+                Color(android.graphics.Color.HSVToColor(outHsv))
+            } else if (fallbackCount > 0) {
+                android.graphics.Color.RGBToHSV(
+                    (fallbackR / fallbackCount).toInt(),
+                    (fallbackG / fallbackCount).toInt(),
+                    (fallbackB / fallbackCount).toInt(),
+                    hsv
+                )
+                hsv[1] = hsv[1].coerceAtMost(0.22f)
+                hsv[2] = hsv[2].coerceIn(0.18f, 0.28f)
+                Color(android.graphics.Color.HSVToColor(hsv))
+            } else {
+                null
+            }
+            if (resultColor != null) {
+                if (artworkTintCache.size > 120) artworkTintCache.clear()
+                artworkTintCache[url] = resultColor
+            }
+            resultColor
+        }.getOrNull()
     }
 }
 

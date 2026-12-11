@@ -483,6 +483,21 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     onPick = openBrowse,
                     modifier = Modifier.fillMaxSize()
                 )
+                "downloads" -> DownloadsScreen(
+                    modifier = Modifier.fillMaxSize(),
+                    downloads = downloads,
+                    onRetry = { item ->
+                        downloads = downloads.map {
+                            if (it.song.id == item.song.id) it.copy(status = DownloadStatus.QUEUED, progress = 0f) else it
+                        }
+                    },
+                    onRemove = { item -> downloads = downloads.filterNot { it.song.id == item.song.id } },
+                    onSearch = openSearch,
+                    onProfile = toggleMenu,
+                    premium = premium,
+                    profileInitial = profileInitial,
+                    onHome = { openPlace(0, null) }
+                )
                 "album" -> AlbumDetailPage(
                     albumName = openedAlbumName,
                     tracks = openedAlbumTracks,
@@ -547,7 +562,7 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                         onProfile = toggleMenu,
                         premium = premium,
                         profileInitial = profileInitial,
-                        onDownloads = { openPlace(3, null) },
+                        onDownloads = { openPlace(2, "downloads") },
                         onHistory = { openPlace(2, "history") },
                         category = libraryCategory,
                         onCategory = {
@@ -598,15 +613,8 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                         listState = searchListState
                     )
                 } else {
-                    DownloadsScreen(
+                    JammingComingSoonScreen(
                         modifier = Modifier.fillMaxSize(),
-                        downloads = downloads,
-                        onRetry = { item ->
-                            downloads = downloads.map {
-                                if (it.song.id == item.song.id) it.copy(status = DownloadStatus.QUEUED, progress = 0f) else it
-                            }
-                        },
-                        onRemove = { item -> downloads = downloads.filterNot { it.song.id == item.song.id } },
                         onSearch = openSearch,
                         onProfile = toggleMenu,
                         premium = premium,
@@ -1047,6 +1055,84 @@ fun ShelfCard(
 }
 
 @Composable
+fun JammingComingSoonScreen(
+    modifier: Modifier = Modifier,
+    onSearch: () -> Unit = {},
+    onProfile: () -> Unit = {},
+    premium: Boolean = true,
+    profileInitial: String = "M",
+    onHome: () -> Unit = {}
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = LocalShellClearance.current)
+    ) {
+        Header(
+            initial = profileInitial,
+            onSearch = onSearch,
+            onProfile = onProfile,
+            premium = premium,
+            onHome = onHome,
+            showSearchIcon = false,
+            linkLabel = "Search",
+            onLink = onSearch
+        )
+        Box(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 24.dp)
+            ) {
+                Box(
+                    Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MuifyColors.Surface)
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_jamming),
+                        contentDescription = "Jamming",
+                        tint = Accent,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+                Text(
+                    "Jamming",
+                    color = Foreground,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "Coming soon",
+                        color = Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    "Listen together with friends in real time.",
+                    color = Muted,
+                    fontSize = 14.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun BottomNavigation(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit
@@ -1055,7 +1141,7 @@ fun BottomNavigation(
         "Home" to Icons.Filled.Home,
         "Search" to Icons.Filled.Search,
         "Library" to Icons.Filled.LibraryMusic,
-        "Downloads" to Icons.Filled.Download
+        "Jamming" to null
     )
     Column(
         modifier = Modifier
@@ -1081,7 +1167,16 @@ fun BottomNavigation(
                         .padding(top = 6.dp, bottom = 1.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(21.dp))
+                    if (icon != null) {
+                        Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(21.dp))
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_jamming),
+                            contentDescription = title,
+                            tint = color,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Spacer(Modifier.height(1.dp))
                     Text(
                         title,
