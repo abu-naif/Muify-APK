@@ -53,10 +53,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val browseText = Color(0xFFF7F2F6)
-private val browseMuted = Color(0xFFA898A8)
-private val browseAccent = Color(0xFFFF2D78)
-private val browseSurface = Color(0xFF1C121C)
+private val browseText = Color(0xFFFFFFFF)
+private val browseMuted = Color(0xFFCECECE)
+private val browseAccent = Color(0xFF1ED760)
+private val browseSurface = Color(0xFF101814)
 
 @Composable
 private fun CategoryButton(label: String, selected: Boolean, modifier: Modifier, icon: String? = null, onClick: () -> Unit) {
@@ -618,8 +618,8 @@ private fun SearchField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = Color.White.copy(alpha = 0.16f),
             unfocusedBorderColor = Color.White.copy(alpha = 0.09f),
-            focusedContainerColor = Color(0xFF212121),
-            unfocusedContainerColor = Color(0xFF212121),
+            focusedContainerColor = Color(0xFF141E18),
+            unfocusedContainerColor = Color(0xFF141E18),
             focusedTextColor = browseText,
             unfocusedTextColor = browseText,
             focusedPlaceholderColor = browseMuted,
@@ -662,7 +662,7 @@ private fun PopularSearchCard(
     Box(
         modifier.height(112.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF3A1848), Color(0xFF8E2A62))))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF0C2E1B), Color(0xFF195232))))
             .clickable(onClick = onClick)
     ) {
         if (!track.artworkUrl.isNullOrBlank()) {
@@ -676,7 +676,7 @@ private fun PopularSearchCard(
         }
         Box(
             Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(listOf(Color(0xCC140810), Color(0x66140810)))
+                Brush.horizontalGradient(listOf(Color(0xCC06110B), Color(0x6606110B)))
             )
         )
         Column(
@@ -716,7 +716,7 @@ private fun SearchTopResult(
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1524))) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF16221B))) {
                 AsyncImage(song.artwork, contentDescription = song.title, imageLoader = loader,
                     modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             }
@@ -758,7 +758,7 @@ private fun SearchPlaceholder() {
         repeat(4) { index ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A1524))
+                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF16221B))
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -766,13 +766,13 @@ private fun SearchPlaceholder() {
                         Modifier.fillMaxWidth(if (index % 2 == 0) 0.72f else 0.56f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF2A1524))
+                            .background(Color(0xFF16221B))
                     )
                     Box(
                         Modifier.fillMaxWidth(0.34f)
                             .height(10.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF3A2434))
+                            .background(Color(0xFF1E3026))
                     )
                 }
             }
@@ -861,7 +861,7 @@ private fun SearchResultRow(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(48.dp).clip(artShape).background(Color(0xFF2A1524))) {
+        Box(Modifier.size(48.dp).clip(artShape).background(Color(0xFF16221B))) {
             AsyncImage(artwork, null, imageLoader = loader, modifier = Modifier.fillMaxSize(),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }
@@ -887,7 +887,7 @@ private fun SearchResultRow(
 @Composable
 private fun SongSummary(song: Song) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).background(Color(0xFF2A1524), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(Color(0xFF16221B), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
             Text("♪", color = browseAccent, fontSize = 26.sp)
         }
         Spacer(Modifier.width(12.dp))

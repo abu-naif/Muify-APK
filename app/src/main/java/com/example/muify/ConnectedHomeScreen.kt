@@ -70,11 +70,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 @OptIn(ExperimentalCoroutinesApi::class)
 internal val artworkDecodeDispatcher = Dispatchers.IO.limitedParallelism(2)
 
-private val paper = Color(0xFFF7F2F6)
-private val mist = Color(0xFFA898A8)
-private val pink = Color(0xFFFF2D78)
-private val card = Color(0xFF1C121C)
-private val raised = Color(0xFF2A1524)
+private val paper = Color(0xFFFFFFFF)
+private val mist = Color(0xFFCECECE)
+private val pink = Color(0xFF1ED760)
+private val card = Color(0xFF101814)
+private val raised = Color(0xFF16221B)
 
 private val homeGenres = listOf(
     "Pop" to R.drawable.genre_pop,
@@ -468,12 +468,12 @@ fun AlbumDetailPage(
                 if (shift < glowHeight) {
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0.00f to Color(0xFF775572).copy(alpha = 0.68f),
-                            0.16f to Color(0xFF644660).copy(alpha = 0.50f),
-                            0.34f to Color(0xFF4D314A).copy(alpha = 0.32f),
-                            0.54f to Color(0xFF3E243B).copy(alpha = 0.18f),
-                            0.74f to Color(0xFF281627).copy(alpha = 0.08f),
-                            0.90f to Color(0xFF140C15).copy(alpha = 0.03f),
+                            0.00f to Color(0xFF0D3D22).copy(alpha = 0.86f),
+                            0.16f to Color(0xFF0A301A).copy(alpha = 0.64f),
+                            0.34f to Color(0xFF072212).copy(alpha = 0.42f),
+                            0.54f to Color(0xFF05170C).copy(alpha = 0.22f),
+                            0.74f to Color(0xFF030D07).copy(alpha = 0.10f),
+                            0.90f to Color(0xFF010603).copy(alpha = 0.03f),
                             1.00f to Color.Transparent,
                             startY = -shift,
                             endY = glowHeight - shift
@@ -822,7 +822,7 @@ private fun RecommendedCard(
     Row(
         Modifier.fillMaxWidth().height(145.dp)
             .clip(RoundedCornerShape(15.dp))
-            .background(Color(0xFF452132))
+            .background(Color(0xFF14281C))
             .clickable(onClick = onPlay)
     ) {
         if (!track.artworkUrl.isNullOrBlank()) {
@@ -853,7 +853,7 @@ private fun RecommendedCard(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     track.artist,
-                    color = Color(0xFFD4A8B6),
+                    color = Color(0xFFCECECE),
                     fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -861,7 +861,7 @@ private fun RecommendedCard(
             }
             if (length.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                Text(length, color = Color(0xFFD4A8B6), fontSize = 14.sp, maxLines = 1)
+                Text(length, color = Color(0xFFCECECE), fontSize = 14.sp, maxLines = 1)
             }
         }
     }

@@ -53,8 +53,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +65,9 @@ import androidx.compose.ui.semantics.setProgress
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -78,10 +83,10 @@ import kotlinx.coroutines.launch
 import coil.size.Precision
 import coil.size.Scale
 
-private val playerBackground = Color(0xFF0B0610)
-private val playerText = Color(0xFFF7F2F6)
-private val playerMuted = Color(0xFFA898A8)
-private val playerAccent = Color(0xFFFF2D78)
+private val playerBackground = Color(0xFF000000)
+private val playerText = Color(0xFFFFFFFF)
+private val playerMuted = Color(0xFFCECECE)
+private val playerAccent = Color(0xFF1ED760)
 
 @Composable
 fun MiniPlayer(
@@ -95,6 +100,9 @@ fun MiniPlayer(
     onDragStart: () -> Unit = {},
     onDragDelta: (Float) -> Unit = {},
     onDragEnd: (Float) -> Unit = {},
+    hideArtwork: () -> Boolean = { false },
+    hideProgressBar: () -> Boolean = { false },
+    transparentBackground: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     val track = state.track ?: return
@@ -137,9 +145,13 @@ fun MiniPlayer(
                 }
             }
             .clickable(onClick = onOpen)
-            .background(Color(0xFF212121))
+            .drawBehind {
+                if (!transparentBackground()) {
+                    drawRect(Color(0xFF111914))
+                    drawRect(Color.White.copy(alpha = 0.08f), size = size.copy(height = 1.dp.toPx()))
+                }
+            }
     ) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -147,16 +159,18 @@ fun MiniPlayer(
             Row(Modifier.weight(1f).clickable(onClick = onOpen)
                 .semantics { contentDescription = "Open now playing" }, verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(artwork, null, imageLoader = loader,
-                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black),
+                    modifier = Modifier.size(42.dp)
+                        .graphicsLayer { alpha = if (hideArtwork()) 0f else 1f }
+                        .clip(RoundedCornerShape(4.dp)).background(Color.Black),
                     contentScale = ContentScale.Crop)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     MarqueeText(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     val status = state.error
                     if (status == null) {
-                        MarqueeText(track.artist, color = Color(0xFFAAAAAA), fontSize = 12.sp)
+                        MarqueeText(track.artist, color = Color(0xFFCECECE), fontSize = 12.sp)
                     } else {
-                        Text(status, color = Color(0xFFAAAAAA), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(status, color = Color(0xFFCECECE), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -168,7 +182,7 @@ fun MiniPlayer(
                 Icon(
                     if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
-                    tint = if (track.favourite) Color(0xFFFF6198) else Color.White,
+                    tint = if (track.favourite) playerAccent else Color.White,
                     modifier = Modifier.size(21.dp)
                 )
             }
@@ -184,7 +198,9 @@ fun MiniPlayer(
                 )
             }
         }
-        PlaybackSeekBar(progress, onSeek, hairline = true)
+        Box(Modifier.graphicsLayer { alpha = if (hideProgressBar()) 0f else 1f }) {
+            PlaybackSeekBar(progress, onSeek, hairline = true)
+        }
     }
 }
 
@@ -194,8 +210,11 @@ fun ExpandedPlayer(
     onToggle: () -> Unit, onSeek: (Long) -> Unit, onPrevious: () -> Unit, onNext: () -> Unit,
     onShuffle: () -> Unit, onRepeat: () -> Unit, onFavourite: () -> Unit, onSave: () -> Unit,
     onQueueItem: (Int) -> Unit,
-    externalOffsetPx: Float? = null,
-    collapsedOffsetPx: Float? = null
+    expandProgress: () -> Float = { 1f },
+    collapsedTopPx: () -> Float = { 0f },
+    onDragProgressDelta: (Float) -> Unit = {},
+    onDragProgressEnd: (Float) -> Unit = {},
+    hideCoverArtwork: () -> Boolean = { false }
 ) {
     val track = state.track ?: return
     var panel by remember { mutableStateOf("up") }
@@ -233,75 +252,32 @@ fun ExpandedPlayer(
     }
     val flingBy = rememberUpdatedState(launchFling)
     val panelState = rememberUpdatedState(panel)
-    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f) }
-    val restOffsetPx = (collapsedOffsetPx ?: screenHeightPx).coerceAtLeast(1f)
-    var dismissOffset by remember { mutableFloatStateOf(externalOffsetPx ?: restOffsetPx) }
-    var closing by remember { mutableStateOf(false) }
-    val dismissThreshold = with(LocalDensity.current) { 96.dp.toPx() }
-    val currentDismiss by rememberUpdatedState(onDismiss)
-    LaunchedEffect(externalOffsetPx == null) {
-        if (externalOffsetPx == null && !closing && dismissOffset > 0f) {
-            animate(
-                initialValue = dismissOffset,
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            ) { value, _ ->
-                if (!closing) dismissOffset = value
-            }
-        }
-    }
-    if (externalOffsetPx != null) {
-        dismissOffset = externalOffsetPx
-    }
-    val dismissSmoothly: () -> Unit = {
-        if (!closing) {
-            closing = true
-            val start = dismissOffset
-            val target = restOffsetPx
-            scope.launch {
-                animate(
-                    initialValue = start,
-                    targetValue = target,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) { value, _ -> dismissOffset = value }
-                currentDismiss()
-            }
-        }
-    }
-    val swipeToDismiss = remember(pageScroll, queueListState, dismissThreshold) {
+    val dragDeltaNow by rememberUpdatedState(onDragProgressDelta)
+    val dragEndNow by rememberUpdatedState(onDragProgressEnd)
+    val dismissSmoothly by rememberUpdatedState(onDismiss)
+    val swipeToDismiss = remember(pageScroll, queueListState) {
+        var draggingDismiss = false
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || dismissOffset <= 0f || available.y >= 0f) return Offset.Zero
-                val previous = dismissOffset
-                dismissOffset = (previous + available.y).coerceAtLeast(0f)
-                return Offset(0f, dismissOffset - previous)
+                if (source != NestedScrollSource.UserInput || expandProgress() >= 0.999f || available.y >= 0f) return Offset.Zero
+                draggingDismiss = true
+                dragDeltaNow(available.y)
+                return Offset(0f, available.y)
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 val sheetOpen = expandState.floatValue > 0.001f
                 val pageScrolled = pageScroll.value > 0 || sheetOpen
                 if (source != NestedScrollSource.UserInput || available.y <= 0f || pageScrolled) return Offset.Zero
-                val previous = dismissOffset
-                dismissOffset = (previous + available.y).coerceAtLeast(0f)
-                return Offset(0f, dismissOffset - previous)
+                draggingDismiss = true
+                dragDeltaNow(available.y)
+                return Offset(0f, available.y)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dismissOffset <= 0f) return Velocity.Zero
-                if (dismissOffset >= dismissThreshold ||
-                    (dismissOffset > dismissThreshold / 4 && available.y > 1200f)) {
-                    dismissSmoothly()
-                } else {
-                    animate(dismissOffset, 0f, animationSpec = spring()) { value, _ ->
-                        dismissOffset = value
-                    }
-                }
+                if (!draggingDismiss && expandProgress() >= 0.999f) return Velocity.Zero
+                draggingDismiss = false
+                dragEndNow(available.y)
                 return available
             }
         }
@@ -402,7 +378,7 @@ fun ExpandedPlayer(
     val gestureSheetPx = rememberUpdatedState(sheetPxNow)
     // Drag lives on the fixed player box. A detector on the moving sheet
     // is cancelled as the sheet grows, which is what made the drag jump.
-    val sheetDrag = Modifier.pointerInput(dismissThreshold) {
+    val sheetDrag = Modifier.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val sheetTop = size.height - gestureSheetPx.value - sheetBottomPadPx
@@ -416,25 +392,20 @@ fun ExpandedPlayer(
             tracker.addPosition(down.uptimeMillis, down.position)
             tracker.addPosition(drag.uptimeMillis, drag.position)
             val startedOpen = expandState.floatValue > 0.001f
+            var draggingDismiss = false
             fun apply(dragAmount: Float) {
                 val travel = travelState.floatValue.coerceAtLeast(1f)
                 if (dragAmount < 0f) {
-                    if (dismissOffset > 0f) {
-                        val back = minOf(dismissOffset, -dragAmount)
-                        dismissOffset -= back
-                        val rest = -dragAmount - back
-                        if (rest > 0f) {
-                            val room = (1f - expandState.floatValue) * travel
-                            val take = minOf(rest, room)
-                            expandState.floatValue += take / travel
-                        }
+                    if (draggingDismiss || expandProgress() < 0.999f) {
+                        dragDeltaNow(dragAmount)
                     } else {
                         val room = (1f - expandState.floatValue) * travel
                         val take = minOf(-dragAmount, room)
                         expandState.floatValue += take / travel
                     }
                 } else if (!startedOpen && expandState.floatValue <= 0.001f) {
-                    dismissOffset += dragAmount
+                    draggingDismiss = true
+                    dragDeltaNow(dragAmount)
                 } else {
                     val room = expandState.floatValue * travel
                     val take = minOf(dragAmount, room)
@@ -447,32 +418,14 @@ fun ExpandedPlayer(
                 tracker.addPosition(change.uptimeMillis, change.position)
                 apply(amount)
             }
-            if (!finished) {
-                if (dismissOffset > 0f) {
-                    scope.launch {
-                        animate(dismissOffset, 0f, animationSpec = spring()) { value, _ ->
-                            dismissOffset = value
-                        }
-                    }
-                }
-                return@awaitEachGesture
-            }
-            val velocityY = tracker.calculateVelocity().y
-            if (dismissOffset >= dismissThreshold) {
-                dismissSmoothly()
-            } else if (dismissOffset > 0f) {
-                scope.launch {
-                    animate(dismissOffset, 0f, animationSpec = spring()) { value, _ ->
-                        dismissOffset = value
-                    }
-                }
-            } else {
+            val velocityY = if (finished) tracker.calculateVelocity().y else 0f
+            if (draggingDismiss || expandProgress() < 0.999f) {
+                dragEndNow(velocityY)
+            } else if (finished) {
                 flingBy.value(velocityY)
             }
         }
     }
-        val activeOffset = externalOffsetPx ?: dismissOffset
-        val openProgress = ((restOffsetPx - activeOffset) / restOffsetPx).coerceIn(0f, 1f)
         val playerBackdrop = rememberLayerBackdrop()
         CompositionLocalProvider(LocalMuifyBackdrop provides playerBackdrop) {
         Box(
@@ -482,10 +435,15 @@ fun ExpandedPlayer(
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer {
-                    translationY = activeOffset
-                    alpha = (openProgress * 3.5f).coerceIn(0.15f, 1f)
+                    val p = expandProgress().coerceIn(0f, 1f)
+                    translationY = collapsedTopPx() * (1f - p)
                 }
-                .background(Brush.verticalGradient(listOf(Color(0xFF07040C), playerBackground)))
+                .drawBehind {
+                    val p = expandProgress().coerceIn(0f, 1f)
+                    val topBg = lerpColor(Color(0xFF111914), Color(0xFF0B351D), p)
+                    val bottomBg = lerpColor(Color(0xFF111914), playerBackground, p)
+                    drawRect(Brush.verticalGradient(listOf(topBg, bottomBg)))
+                }
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .onSizeChanged { viewportHeight = it.height }
                 .nestedScroll(swipeToDismiss)
@@ -511,7 +469,11 @@ fun ExpandedPlayer(
             Column(
                 Modifier.fillMaxSize()
                     .padding(bottom = 120.dp)
-                    .graphicsLayer { alpha = playerAlpha }
+                    .graphicsLayer {
+                        val p = expandProgress().coerceIn(0f, 1f)
+                        val contentAlpha = ((p - 0.22f) / 0.58f).coerceIn(0f, 1f)
+                        alpha = playerAlpha * contentAlpha
+                    }
                     .nestedScroll(pageConnection)
                     .verticalScroll(pageScroll)
                     .padding(horizontal = 18.dp)
@@ -534,7 +496,7 @@ fun ExpandedPlayer(
                                 Icon(Icons.Outlined.MoreVert, contentDescription = "More", tint = playerText)
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                                containerColor = Color(0xFF24141F)) {
+                                containerColor = Color(0xFF121C16)) {
                                 DropdownMenuItem(
                                     text = { Text(saveLabel, color = playerText) },
                                     onClick = { menuOpen = false; onSave() },
@@ -567,6 +529,7 @@ fun ExpandedPlayer(
                         AsyncImage(cover, contentDescription = track.title, imageLoader = loader,
                             modifier = Modifier.size(artSize)
                                 .align(Alignment.CenterHorizontally)
+                                .graphicsLayer { alpha = if (hideCoverArtwork()) 0f else 1f }
                                 .clip(RoundedCornerShape(18.dp)).background(Color.Black),
                             contentScale = ContentScale.Crop)
                     }
@@ -599,7 +562,7 @@ fun ExpandedPlayer(
                     }
                     val status = state.error ?: state.message
                     if (status != null) {
-                        Text(status, color = Color(0xFFFF6B9D), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(status, color = playerAccent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 Spacer(Modifier.height(12.dp))
             }
@@ -609,7 +572,12 @@ fun ExpandedPlayer(
                     .zIndex(0f)
                     .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
                     .height(maxSheetDp)
-                    .graphicsLayer { translationY = sheetShiftPx }
+                    .graphicsLayer {
+                        val p = expandProgress().coerceIn(0f, 1f)
+                        val contentAlpha = ((p - 0.22f) / 0.58f).coerceIn(0f, 1f)
+                        translationY = sheetShiftPx
+                        alpha = contentAlpha
+                    }
                     .clip(RoundedCornerShape(21.dp))
             ) {
                 // Slide the sheet with a translation. Changing its height while the
@@ -690,29 +658,29 @@ private fun PlayerBottomCard(
     Column(
         modifier.fillMaxWidth()
             .clip(sheetShape)
-            .background(Color(0xFF1C1C1C))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), sheetShape)
+            .background(Color(0xFF0F1612))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), sheetShape)
             .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
         Column(grabModifier.fillMaxWidth()) {
         Box(
             Modifier.align(Alignment.CenterHorizontally).width(32.dp).height(3.dp)
-                .clip(CircleShape).background(Color(0xFF707070))
+                .clip(CircleShape).background(Color(0xFF4F6658))
         )
         Spacer(Modifier.height(12.dp))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF2A2A2A)).padding(4.dp)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF16221B)).padding(4.dp)
         ) {
             listOf("up" to "Up Next", "lyrics" to "Lyrics", "details" to "Details").forEach { (key, label) ->
                 val selected = panel == key
                 Box(
                     Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) Color(0xFF444444) else Color.Transparent)
+                        .background(if (selected) playerAccent else Color.Transparent)
                         .clickable { onPanel(key) }
                         .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label, color = if (selected) playerText else playerMuted, fontSize = 12.sp,
+                    Text(label, color = if (selected) Color.Black else playerMuted, fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                 }
             }
@@ -768,7 +736,7 @@ private fun PlayerBottomCard(
                                             color = playerMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Text("⋯", color = Color(0xFFC8BDC4), fontSize = 18.sp)
+                                    Text("⋯", color = Color(0xFFCECECE), fontSize = 18.sp)
                                 }
                             }
                         }
@@ -804,7 +772,7 @@ private fun PlayPauseButton(
             Icon(
                 if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                 contentDescription = if (state.playing) "Pause" else "Play",
-                tint = Color(0xFF221C20),
+                tint = Color.Black,
                 modifier = Modifier.size((size * 0.5f).dp)
             )
         }
@@ -819,15 +787,14 @@ private fun PlayPauseButton(
                 scaleX = scale
                 scaleY = scale
             }.clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Color(0xFFFFFAF4), Color(0xFFE8DFDA))))
-                .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                .background(playerAccent)
                 .clickable(interactionSource = press, indication = null, onClick = onToggle),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                 contentDescription = if (state.playing) "Pause" else "Play",
-                tint = Color(0xFF221C20),
+                tint = Color.Black,
                 modifier = Modifier.size(33.dp)
             )
         }
@@ -843,7 +810,7 @@ private fun PlayPauseButton(
                 if (flat) Modifier else Modifier.border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
             ),
             shape = CircleShape,
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = playerAccent, contentColor = Color.White)) {
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = playerAccent, contentColor = Color.Black)) {
             Icon(if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                 contentDescription = if (state.playing) "Pause" else "Play", modifier = Modifier.size((size * 0.48f).dp))
         }
@@ -871,7 +838,7 @@ private fun PlaybackSeekBar(
     val seek by rememberUpdatedState(onSeek)
     val bar: @Composable () -> Unit = {
         Box(
-            Modifier.fillMaxWidth().height(if (hairline && !besideTimes) 4.dp else 24.dp)
+            Modifier.fillMaxWidth().height(if (hairline && !besideTimes) 2.dp else 24.dp)
                 .semantics {
                     contentDescription = "Seek song"
                     setProgress { value ->
@@ -905,7 +872,7 @@ private fun PlaybackSeekBar(
                 val played = playedFraction(current, dragFraction.value)
                 val y = size.height / 2f
                 // Inset the rounded caps by half a stroke so they stay within the bar bounds.
-                val stroke = if (hairline) 2.dp.toPx() else 3.dp.toPx()
+                val stroke = if (hairline) 1.2.dp.toPx() else 3.dp.toPx()
                 val inset = if (hairline) 0f else if (besideTimes) 4.dp.toPx() else stroke / 2f
                 val travel = (size.width - inset * 2).coerceAtLeast(0f)
                 val end = inset + travel
@@ -913,9 +880,15 @@ private fun PlaybackSeekBar(
                 val duration = current.duration.coerceAtLeast(1L).toFloat()
                 val buffered = if (current.duration <= 0L) played
                 else (current.buffered / duration).coerceIn(played, 1f)
-                drawLine(playerAccent.copy(alpha = 0.35f), Offset(inset, y), Offset(inset + travel * buffered, y), stroke, StrokeCap.Round)
+                drawLine(
+                    if (hairline && !besideTimes) Color.White.copy(alpha = 0.30f) else playerAccent.copy(alpha = 0.35f),
+                    Offset(inset, y), Offset(inset + travel * buffered, y), stroke, StrokeCap.Round
+                )
                 val playedX = inset + travel * played
-                drawLine(playerAccent, Offset(inset, y), Offset(playedX, y), stroke, StrokeCap.Round)
+                drawLine(
+                    playerAccent,
+                    Offset(inset, y), Offset(playedX, y), stroke, StrokeCap.Round
+                )
                 if (!hairline) {
                     val knob = if (lightThumb) Color.White else playerAccent
                     if (!lightThumb) drawCircle(playerAccent.copy(alpha = 0.22f), radius = 10.dp.toPx(), center = Offset(playedX, y))
@@ -972,6 +945,68 @@ private fun playedFraction(sample: PlaybackProgress, drag: Float?): Float {
     drag?.let { return it }
     if (sample.duration <= 0L) return 0f
     return (sample.position.toFloat() / sample.duration.toFloat()).coerceIn(0f, 1f)
+}
+
+@Composable
+internal fun MorphingPlayerArtwork(
+    track: HomeTrack,
+    loader: ImageLoader,
+    progress: () -> Float,
+    collapsedTopPx: () -> Float
+) {
+    if (BuildConfig.PLAYER_TERMINAL_MODE) return
+    val density = LocalDensity.current
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val artSize = (screenWidth - 36.dp) * 0.86f
+    val artSizePx = with(density) { artSize.toPx().coerceAtLeast(1f) }
+    val miniSizePx = with(density) { 42.dp.toPx() }
+    val startXPx = with(density) { 12.dp.toPx() }
+    val endXPx = with(density) { ((screenWidth - artSize) / 2).toPx() }
+    val miniOffsetYPx = with(density) { 7.dp.toPx() }
+    val endYPx = with(density) {
+        WindowInsets.safeDrawing.getTop(density).toFloat() + (8.dp + 52.dp + 14.dp).toPx()
+    }
+    val context = LocalContext.current
+    val targetPx = artSizePx.roundToInt().coerceAtLeast(1)
+    val request = remember(context, track.artworkUrl, targetPx) {
+        ImageRequest.Builder(context)
+            .data(track.artworkUrl)
+            .size(targetPx)
+            .scale(Scale.FILL)
+            .precision(Precision.EXACT)
+            .decoderDispatcher(artworkDecodeDispatcher)
+            .build()
+    }
+    Box(
+        Modifier
+            .size(artSize)
+            .graphicsLayer {
+                val p = progress().coerceIn(0f, 1f)
+                val active = p > 0.001f && p < 0.999f
+                alpha = if (active) 1f else 0f
+                if (active) {
+                    val startScale = (miniSizePx / artSizePx).coerceIn(0.05f, 1f)
+                    val s = startScale + (1f - startScale) * p
+                    val startY = collapsedTopPx() + miniOffsetYPx
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = s
+                    scaleY = s
+                    translationX = startXPx + (endXPx - startXPx) * p
+                    translationY = startY + (endYPx - startY) * p
+                    shape = RoundedCornerShape(lerpDp(4.dp, 18.dp, p))
+                    clip = true
+                }
+            }
+            .background(Color.Black)
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = track.title,
+            imageLoader = loader,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+    }
 }
 
 private fun formatPlaybackTime(milliseconds: Long): String {

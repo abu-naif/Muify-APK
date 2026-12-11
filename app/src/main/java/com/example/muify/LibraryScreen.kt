@@ -35,11 +35,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
 
-private val paper = Color(0xFFF7F2F6)
-private val mist = Color(0xFFA898A8)
-private val pink = Color(0xFFFF2D78)
-private val card = Color(0xFF1C121C)
-private val raised = Color(0xFF2A1524)
+private val paper = Color(0xFFFFFFFF)
+private val mist = Color(0xFFCECECE)
+private val pink = Color(0xFF1ED760)
+private val card = Color(0xFF101814)
+private val raised = Color(0xFF16221B)
 
 @Composable
 fun LibraryScreen(
@@ -345,7 +345,7 @@ private fun PlaylistRow(playlist: LibraryPlaylist, loader: ImageLoader, onClick:
             Modifier.size(36.dp).clip(CircleShape).background(Color.White),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Outlined.PlayArrow, contentDescription = "Open ${playlist.name}", tint = Color(0xFF221C20), modifier = Modifier.size(18.dp))
+            Icon(Icons.Outlined.PlayArrow, contentDescription = "Open ${playlist.name}", tint = Color.Black, modifier = Modifier.size(18.dp))
         }
     }
 }

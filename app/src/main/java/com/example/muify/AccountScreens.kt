@@ -24,13 +24,13 @@ import coil.compose.AsyncImage
 import java.text.DateFormat
 import java.util.Date
 
-private val ink = Color(0xFF0B0610)
-private val card = Color(0xFF1C121C)
-private val paper = Color(0xFFF7F2F6)
-private val mist = Color(0xFFA898A8)
-private val gold = Color(0xFFFF6B9D)
-private val accent = Color(0xFFFF2D78)
-private val menu = Color(0xFF24141F)
+private val ink = Color(0xFF000000)
+private val card = Color(0xFF101814)
+private val paper = Color(0xFFFFFFFF)
+private val mist = Color(0xFFCECECE)
+private val gold = Color(0xFF1ED760)
+private val accent = Color(0xFF1ED760)
+private val menu = Color(0xFF121C16)
 
 @Composable
 fun ProfileMenu(
@@ -105,9 +105,9 @@ fun ProfilePage(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), Color(0xFF3A2A32))
-            StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), Color(0xFF24383A))
-            StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), Color(0xFF3A2A32))
+            StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), Color(0xFF13241A))
+            StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), Color(0xFF102A1E))
+            StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), Color(0xFF13241A))
         }
         ActionRow("Settings", onSettings)
         ActionRow("Listening history", onHistory)
@@ -269,8 +269,8 @@ fun SettingsPage(
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = accent,
-                contentColor = Color.White,
-                disabledContainerColor = Color(0xFF2A2430),
+                contentColor = Color.Black,
+                disabledContainerColor = Color(0xFF16221B),
                 disabledContentColor = mist
             )
         ) { Text(if (saving) "Saving…" else "Save", fontWeight = FontWeight.SemiBold) }
@@ -315,7 +315,7 @@ fun HistoryPage(
                     model = event.track.artworkUrl,
                     contentDescription = event.track.title,
                     imageLoader = loader ?: coil.Coil.imageLoader(androidx.compose.ui.platform.LocalContext.current),
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1524)),
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF16221B)),
                     contentScale = ContentScale.Crop
                 )
                 Spacer(Modifier.width(12.dp))

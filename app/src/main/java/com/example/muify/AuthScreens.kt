@@ -44,12 +44,12 @@ import androidx.compose.ui.unit.sp
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 
-private val paper = Color(0xFFF7F2F6)
-private val mist = Color(0xFFA898A8)
-private val gold = Color(0xFFFF6B9D)
-private val accent = Color(0xFFFF2D78)
-private val inkText = Color.White
-private val card = Color(0xFF1C121C)
+private val paper = Color(0xFFFFFFFF)
+private val mist = Color(0xFFCECECE)
+private val gold = Color(0xFF1ED760)
+private val accent = Color(0xFF1ED760)
+private val inkText = Color.Black
+private val card = Color(0xFF101814)
 private val fieldFill = Color.Black.copy(alpha = 0.25f)
 private val hairline = Color.White.copy(alpha = 0.10f)
 
@@ -83,13 +83,13 @@ fun SignedOutScreens(
 @Composable
 private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(pageCount = { welcomePages.size })
-    Box(modifier.fillMaxSize().background(Color(0xFF262227))) {
+    Box(modifier.fillMaxSize().background(Color(0xFF000000))) {
         Canvas(Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
-                    listOf(Color(0xFF423940), Color.Transparent),
+                    listOf(Color(0xFF0E4224), Color(0xFF072112), Color.Transparent),
                     center = Offset(size.width * 0.2f, 0f),
-                    radius = size.height * 0.58f
+                    radius = size.height * 0.62f
                 )
             )
         }
@@ -122,12 +122,12 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: 
             Spacer(Modifier.height(18.dp))
             Row(
                 Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFFF3DCE4))
+                    .background(accent)
                     .clickable(onClick = onCreate),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Get Started", color = Color(0xFF38232D), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("Get Started", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
             Spacer(Modifier.height(12.dp))
             Box(
@@ -175,7 +175,7 @@ private fun WelcomeWave(modifier: Modifier = Modifier) {
         drawPath(
             ribbon,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFFF2D78), Color(0xFFFF5C93), Color(0x33FF2D78)),
+                colors = listOf(Color(0xFF1ED760), Color(0xFF3BE477), Color(0x331ED760)),
                 start = Offset(0f, h * 0.08f),
                 end = Offset(w, h * 0.42f)
             )
@@ -189,7 +189,7 @@ private fun WelcomeWave(modifier: Modifier = Modifier) {
         drawPath(
             glow,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0x66FF2D78), Color(0x00FF2D78)),
+                colors = listOf(Color(0x661ED760), Color(0x001ED760)),
                 start = Offset(0f, h * 0.26f),
                 end = Offset(w * 0.8f, h * 0.52f)
             )
@@ -333,7 +333,7 @@ fun SubscriptionGate(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(32.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF38253E), Color(0xFF210F20))))
+                .background(Brush.linearGradient(listOf(Color(0xFF0E2B1A), Color(0xFF08140D))))
                 .border(1.dp, gold.copy(alpha = 0.15f), RoundedCornerShape(32.dp))
                 .padding(24.dp)
         ) {
