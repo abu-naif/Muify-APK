@@ -8,6 +8,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -237,8 +238,9 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         save = { it.toList() },
         restore = { saved -> mutableStateListOf<String>().apply { addAll(saved) } }
     )) { mutableStateListOf<String>() }
-    // Kept above the tab branch so Home retains its position after navigation.
+    // Kept above the tab branch so Home and Search retain scroll positions and drive the top glow.
     val homeListState = rememberHomeListState()
+    val searchListState = rememberLazyListState()
     var openedAlbumName by rememberSaveable { mutableStateOf("") }
     var openedAlbumTracks by remember { mutableStateOf<List<HomeTrack>>(emptyList()) }
     var downloads by remember(homeData.downloads) { mutableStateOf(homeData.downloads) }
@@ -378,8 +380,9 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     val hasActiveTrack = playback.track != null
     val dockHeight = (if (showPlayerRoot && hasActiveTrack) miniPlayerHeightPx else 0) +
         (if (showTabsRoot) navBarHeightPx else 0)
-    val showTopWash = !homeState.needsSignIn && homeState.gate == null && accountPage != "album"
-    val onHomeRoot = showTopWash && accountPage == null && selectedTab == 0
+    val onHomeRoot = !homeState.needsSignIn && homeState.gate == null && accountPage == null && selectedTab == 0
+    val onSearchRoot = !homeState.needsSignIn && homeState.gate == null && accountPage == null && selectedTab == 1
+    val showTopWash = onHomeRoot || onSearchRoot
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -387,9 +390,14 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             .muifyTopWashBackground(
                 showGlow = { showTopWash },
                 scrollOffsetPx = {
-                    if (!onHomeRoot) 0f
-                    else if (homeListState.firstVisibleItemIndex == 0) {
-                        homeListState.firstVisibleItemScrollOffset.toFloat()
+                    val activeList = when {
+                        onHomeRoot -> homeListState
+                        onSearchRoot -> searchListState
+                        else -> null
+                    }
+                    if (activeList == null) 0f
+                    else if (activeList.firstVisibleItemIndex == 0) {
+                        activeList.firstVisibleItemScrollOffset.toFloat()
                     } else {
                         Float.MAX_VALUE
                     }
@@ -587,7 +595,8 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                         onHistory = openHistory,
                         initialQuery = searchSeed,
                         onInitialQueryConsumed = { searchSeed = "" },
-                        onBindBack = { consumeSearchBack = it }
+                        onBindBack = { consumeSearchBack = it },
+                        listState = searchListState
                     )
                 } else {
                     DownloadsScreen(

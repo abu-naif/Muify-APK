@@ -83,6 +83,7 @@ class PlaybackService : MediaSessionService() {
     private var hybridPlayback: HybridPlaybackCoordinator? = null
     private var listenGeneration = 0
     @Volatile private var listenedSeconds = 0.0
+    private var notificationPosted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -506,6 +507,23 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val player = session.player
+        if (player.mediaItemCount == 0) {
+            notificationPosted = false
+            super.onUpdateNotification(session, startInForegroundRequired)
+            return
+        }
+        // Keep the media notification alive across transient IDLE/loading/error states
+        // (e.g. track switching, pending stream preparation, or race handoff) so it only
+        // disappears when the user swipes it away or clears the queue.
+        if (notificationPosted && (player.playbackState == Player.STATE_IDLE || player.playerError != null)) {
+            return
+        }
+        notificationPosted = true
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         session?.player?.let { PlaybackStore.write(this, it) }

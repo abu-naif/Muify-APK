@@ -48,6 +48,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -366,6 +369,44 @@ private fun SectionTitle(title: String, onSeeAll: (() -> Unit)? = null) {
     }
 }
 
+private object AlbumTracksCache {
+    private val cache = ConcurrentHashMap<String, List<HomeTrack>>()
+
+    private fun key(albumName: String, artistName: String): String =
+        "${albumName.trim().lowercase()}|${artistName.trim().lowercase()}"
+
+    fun get(albumName: String, artistName: String): List<HomeTrack>? = cache[key(albumName, artistName)]
+
+    suspend fun load(albumName: String, artistName: String, seedTracks: List<HomeTrack>): List<HomeTrack> {
+        val k = key(albumName, artistName)
+        cache[k]?.let { return it }
+        val remoteHits = withContext(Dispatchers.IO) {
+            runCatching { YouTubeMusicClient.shared.albumTracks(albumName, artistName) }.getOrDefault(emptyList())
+        }
+        if (remoteHits.isEmpty()) return seedTracks
+        val localByVideo = seedTracks.mapNotNull { t -> t.videoId?.takeIf { it.length == 11 }?.let { it to t } }.toMap()
+        val localByTitle = seedTracks.associateBy { it.title.trim().lowercase() }
+        val fallbackCover = seedTracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+        val merged = remoteHits.map { hit ->
+            localByVideo[hit.id]
+                ?: localByTitle[hit.title.trim().lowercase()]
+                ?: HomeTrack(
+                    id = "",
+                    title = hit.title.ifBlank { "Untitled" },
+                    artist = hit.artist.ifBlank { artistName },
+                    artworkUrl = hit.thumbnail ?: fallbackCover,
+                    favourite = false,
+                    duration = hit.duration,
+                    videoId = hit.id.takeIf { it.length == 11 },
+                    status = "external",
+                    album = hit.album.ifBlank { albumName }
+                )
+        }
+        cache[k] = merged
+        return merged
+    }
+}
+
 @Composable
 private fun HomeAlbums(
     albums: List<Pair<String, List<HomeTrack>>>,
@@ -375,6 +416,14 @@ private fun HomeAlbums(
     onSeeAll: () -> Unit,
     onOpenAlbum: (String, List<HomeTrack>) -> Unit
 ) {
+    LaunchedEffect(albums) {
+        albums.take(6).forEach { (albumName, tracks) ->
+            val artist = tracks.firstOrNull()?.artist?.ifBlank { "Unknown artist" } ?: return@forEach
+            if (AlbumTracksCache.get(albumName, artist) == null) {
+                AlbumTracksCache.load(albumName, artist, tracks)
+            }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Albums", onSeeAll)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -416,34 +465,18 @@ fun AlbumDetailPage(
     val miniPx = with(LocalDensity.current) { 40.dp.roundToPx() }
     val lead = tracks.firstOrNull()
     val artistName = lead?.artist?.ifBlank { "Unknown artist" } ?: "Unknown artist"
-    var displayedTracks by remember(albumName, tracks) { mutableStateOf(tracks) }
-    var loadingFullAlbum by remember(albumName, artistName) { mutableStateOf(true) }
+    val cached = remember(albumName, artistName) { AlbumTracksCache.get(albumName, artistName) }
+    var displayedTracks by remember(albumName, tracks, cached) { mutableStateOf(cached ?: tracks) }
+    var loadingFullAlbum by remember(albumName, artistName) { mutableStateOf(cached == null) }
     LaunchedEffect(albumName, artistName, tracks) {
-        loadingFullAlbum = true
-        val remoteHits = runCatching {
-            YouTubeMusicClient.shared.albumTracks(albumName, artistName)
-        }.getOrDefault(emptyList())
-        if (remoteHits.isNotEmpty()) {
-            val localByVideo = tracks.mapNotNull { t -> t.videoId?.takeIf { it.length == 11 }?.let { it to t } }.toMap()
-            val localByTitle = tracks.associateBy { it.title.trim().lowercase() }
-            val fallbackCover = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
-            displayedTracks = remoteHits.map { hit ->
-                localByVideo[hit.id]
-                    ?: localByTitle[hit.title.trim().lowercase()]
-                    ?: HomeTrack(
-                        id = "",
-                        title = hit.title.ifBlank { "Untitled" },
-                        artist = hit.artist.ifBlank { artistName },
-                        artworkUrl = hit.thumbnail ?: fallbackCover,
-                        favourite = false,
-                        duration = hit.duration,
-                        videoId = hit.id.takeIf { it.length == 11 },
-                        status = "external",
-                        album = hit.album.ifBlank { albumName }
-                    )
-            }
+        if (AlbumTracksCache.get(albumName, artistName) == null) {
+            loadingFullAlbum = true
+            displayedTracks = AlbumTracksCache.load(albumName, artistName, tracks)
+            loadingFullAlbum = false
+        } else {
+            displayedTracks = AlbumTracksCache.get(albumName, artistName) ?: tracks
+            loadingFullAlbum = false
         }
-        loadingFullAlbum = false
     }
     val coverUrl = displayedTracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
         ?: tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
@@ -459,26 +492,27 @@ fun AlbumDetailPage(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
+                drawRect(Color.Black)
                 val shift = if (listState.firstVisibleItemIndex == 0) {
-                    listState.firstVisibleItemScrollOffset.toFloat()
+                    listState.firstVisibleItemScrollOffset.toFloat() * 1.35f
                 } else {
                     Float.MAX_VALUE
                 }
-                val glowHeight = size.height * 0.72f
+                val glowHeight = size.height * 0.52f
                 if (shift < glowHeight) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.00f to Color(0xFF0D3D22).copy(alpha = 0.86f),
-                            0.16f to Color(0xFF0A301A).copy(alpha = 0.64f),
-                            0.34f to Color(0xFF072212).copy(alpha = 0.42f),
-                            0.54f to Color(0xFF05170C).copy(alpha = 0.22f),
-                            0.74f to Color(0xFF030D07).copy(alpha = 0.10f),
-                            0.90f to Color(0xFF010603).copy(alpha = 0.03f),
-                            1.00f to Color.Transparent,
-                            startY = -shift,
-                            endY = glowHeight - shift
+                    translate(top = -shift) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color(0xFF0D3D22).copy(alpha = 0.86f),
+                                0.18f to Color(0xFF0A301A).copy(alpha = 0.64f),
+                                0.38f to Color(0xFF072212).copy(alpha = 0.42f),
+                                0.58f to Color(0xFF05170C).copy(alpha = 0.22f),
+                                0.78f to Color(0xFF030D07).copy(alpha = 0.09f),
+                                1.00f to Color.Transparent
+                            ),
+                            size = size.copy(height = glowHeight)
                         )
-                    )
+                    }
                 }
             },
         contentPadding = PaddingValues(bottom = 28.dp + LocalShellClearance.current)
