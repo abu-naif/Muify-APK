@@ -13,9 +13,15 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import kotlin.math.sin
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -43,6 +49,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -123,27 +130,6 @@ fun MiniPlayer(
     val dragEndNow by rememberUpdatedState(onDragEnd)
     Column(
         modifier.fillMaxWidth()
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
-                        change.consume()
-                    } ?: return@awaitEachGesture
-                    val tracker = VelocityTracker()
-                    tracker.addPosition(down.uptimeMillis, down.position)
-                    tracker.addPosition(drag.uptimeMillis, drag.position)
-                    dragStartNow()
-                    dragDeltaNow(drag.positionChange().y)
-                    val finished = verticalDrag(drag.id) { change ->
-                        val dy = change.positionChange().y
-                        change.consume()
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        dragDeltaNow(dy)
-                    }
-                    val velocityY = if (finished) tracker.calculateVelocity().y else 0f
-                    dragEndNow(velocityY)
-                }
-            }
             .clickable(onClick = onOpen)
             .drawBehind {
                 if (!transparentBackground()) {
@@ -228,27 +214,27 @@ fun ExpandedPlayer(
     val snapJob = remember { mutableStateOf<Job?>(null) }
     val density = LocalDensity.current
     val decay = remember(density) { splineBasedDecay<Float>(density) }
-    // Coast with the finger's speed. Do not spring to fully open or closed.
-    val launchFling: (Float) -> Unit = { velocityY ->
+    val animateUpNext: (Boolean, Float) -> Unit = { open, velocityY ->
         snapJob.value?.cancel()
-        if (abs(velocityY) >= 80f) {
-            val travel = travelState.floatValue.coerceAtLeast(1f)
-            snapJob.value = scope.launch {
-                AnimationState(
-                    initialValue = expandState.floatValue * travel,
-                    initialVelocity = -velocityY
-                ).animateDecay(decay) {
-                    val limit = travelState.floatValue.coerceAtLeast(1f)
-                    val clamped = value.coerceIn(0f, limit)
-                    expandState.floatValue = when {
-                        clamped <= 1f -> 0f
-                        clamped >= limit - 1f -> 1f
-                        else -> clamped / limit
-                    }
-                    if (clamped != value) cancelAnimation()
-                }
-            }
+        val start = expandState.floatValue
+        val target = if (open) 1f else 0f
+        val travel = travelState.floatValue.coerceAtLeast(1f)
+        val initialVelocity = (-velocityY / travel).coerceIn(-12f, 12f)
+        snapJob.value = scope.launch {
+            animate(
+                initialValue = start,
+                targetValue = target,
+                initialVelocity = initialVelocity,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 650f
+                )
+            ) { v, _ -> expandState.floatValue = v }
         }
+    }
+    val launchFling: (Float) -> Unit = { velocityY ->
+        val open = velocityY < -280f || (velocityY <= 280f && expandState.floatValue > 0.28f)
+        animateUpNext(open, velocityY)
     }
     val flingBy = rememberUpdatedState(launchFling)
     val panelState = rememberUpdatedState(panel)
@@ -282,10 +268,10 @@ fun ExpandedPlayer(
             }
         }
     }
-    val peekPx = with(density) { 112.dp.toPx() }
+    val peekPx = 0f
     var headerPx by remember { mutableIntStateOf(with(density) { 114.dp.roundToPx() }) }
-    val bottomGapPx = with(density) { 12.dp.toPx() }
-    val maxSheetPx = (viewportHeight - headerPx - bottomGapPx).coerceAtLeast(peekPx)
+    val bottomGapPx = 0f
+    val maxSheetPx = (viewportHeight - headerPx - bottomGapPx).coerceAtLeast(1f)
     val travelPx = (maxSheetPx - peekPx).coerceAtLeast(1f)
     travelState.floatValue = travelPx
     val shownPx = peekPx + travelPx * expand
@@ -429,7 +415,19 @@ fun ExpandedPlayer(
         val playerBackdrop = rememberLayerBackdrop()
         CompositionLocalProvider(LocalMuifyBackdrop provides playerBackdrop) {
         Box(
-            Modifier.fillMaxSize().layerBackdrop(playerBackdrop)
+            Modifier.fillMaxSize()
+                .graphicsLayer {
+                    val p = expandProgress().coerceIn(0f, 1f)
+                    if (p <= 0.001f) {
+                        translationY = 10000f
+                        alpha = 0f
+                    } else {
+                        translationY = 0f
+                        alpha = 1f
+                    }
+                }
+                .then(sheetDrag)
+                .layerBackdrop(playerBackdrop)
         ) {
         CompositionLocalProvider(LocalBackdropCapture provides true) {
         Box(
@@ -447,7 +445,6 @@ fun ExpandedPlayer(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .onSizeChanged { viewportHeight = it.height }
                 .nestedScroll(swipeToDismiss)
-                .then(sheetDrag)
         ) {
             var menuOpen by remember { mutableStateOf(false) }
             val sourceName = state.playlistName ?: track.album.ifBlank { "Your queue" }
@@ -456,19 +453,20 @@ fun ExpandedPlayer(
                 track.id in state.savedIds -> "Saved on this device"
                 else -> "Save on this device"
             }
-            // Design: the square cover is 86% of the column width and is centered.
-            // The title and the seek line share the column's left edge. The gap
-            // under the cover matches the design (28px on a 261px cover). 8.dp of
-            // that is the font's own space above the glyphs.
             val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-            val artSize = (screenWidth - 36.dp) * 0.86f
+            val artSize = (screenWidth - 36.dp).coerceAtLeast(180.dp)
             val topPad = 8.dp
-            val headerGap = 14.dp
-            val titleGap = (artSize * (28f / 261f) - 8.dp).coerceAtLeast(16.dp)
+            val headerGap = 20.dp
+            val titleGap = 22.dp
             val beforeTransport = 18.dp
+            val sourceLabel = when {
+                state.playlistName != null -> "PLAYING FROM PLAYLIST"
+                track.album.isNotBlank() -> "PLAYING FROM ALBUM"
+                else -> "PLAYING FROM"
+            }
             Column(
                 Modifier.fillMaxSize()
-                    .padding(bottom = 120.dp)
+                    .padding(bottom = 12.dp)
                     .graphicsLayer {
                         val p = expandProgress().coerceIn(0f, 1f)
                         val contentAlpha = ((p - 0.22f) / 0.58f).coerceIn(0f, 1f)
@@ -480,20 +478,53 @@ fun ExpandedPlayer(
             ) {
                     Spacer(Modifier.height(topPad))
                     Box(Modifier.fillMaxWidth().height(52.dp)) {
-                        IconButton(onClick = dismissSmoothly, modifier = Modifier.align(Alignment.CenterStart)) {
-                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close player", tint = playerText)
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF132219).copy(alpha = 0.65f))
+                                .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                                .clickable(onClick = dismissSmoothly),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "Close player",
+                                tint = playerText,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                         Column(
-                            Modifier.align(Alignment.Center).padding(horizontal = 48.dp),
+                            Modifier.align(Alignment.Center).padding(horizontal = 56.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("PLAYING FROM", color = playerMuted, fontSize = 11.sp,
-                                letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                sourceLabel,
+                                color = playerMuted,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.2.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(2.dp))
                             MarqueeText(sourceName, color = playerText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Box(Modifier.align(Alignment.CenterEnd)) {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Outlined.MoreVert, contentDescription = "More", tint = playerText)
+                            Box(
+                                Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF132219).copy(alpha = 0.65f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                                    .clickable { menuOpen = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.MoreVert,
+                                    contentDescription = "More",
+                                    tint = playerText,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
                                 containerColor = Color(0xFF121C16)) {
@@ -511,8 +542,8 @@ fun ExpandedPlayer(
                             Modifier
                                 .size(artSize)
                                 .align(Alignment.CenterHorizontally)
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(24.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
                         )
                     } else {
                         val artworkContext = LocalContext.current
@@ -530,55 +561,106 @@ fun ExpandedPlayer(
                             modifier = Modifier.size(artSize)
                                 .align(Alignment.CenterHorizontally)
                                 .graphicsLayer { alpha = if (hideCoverArtwork()) 0f else 1f }
-                                .clip(RoundedCornerShape(18.dp)).background(Color.Black),
+                                .clip(RoundedCornerShape(24.dp)).background(Color.Black),
                             contentScale = ContentScale.Crop)
                     }
                     Spacer(Modifier.height(titleGap))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(Modifier.weight(1f)) {
-                            MarqueeText(track.title, color = playerText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            MarqueeText(track.artist, color = playerMuted, fontSize = 15.sp)
+                            MarqueeText(track.title, color = playerText, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            MarqueeText(track.artist, color = playerMuted, fontSize = 14.sp)
                         }
-                        IconButton(onClick = onFavourite, enabled = !state.favouriteBusy) {
+                        Spacer(Modifier.width(12.dp))
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF181E1A))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                                .clickable(enabled = !state.favouriteBusy, onClick = onFavourite),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
                                 tint = if (track.favourite) playerAccent else playerText,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
-                    PlaybackSeekBar(progress, onSeek, showTimes = true, lightThumb = true)
-                    Row(Modifier.fillMaxWidth().padding(top = beforeTransport), horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        PlayerIconButton(Icons.Outlined.Shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
-                            onShuffle, active = state.shuffle)
-                        PlayerIconButton(Icons.Outlined.SkipPrevious, "Previous song", onPrevious)
-                        PlayPauseButton(state, 72, onToggle, glow = true)
-                        PlayerIconButton(Icons.Outlined.SkipNext, "Next song", onNext)
-                        PlayerIconButton(if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
-                            when (state.repeat) { Player.REPEAT_MODE_ONE -> "Repeat one"; Player.REPEAT_MODE_ALL -> "Repeat all"; else -> "Repeat off" },
-                            onRepeat, active = state.repeat != Player.REPEAT_MODE_OFF)
+                    Spacer(Modifier.height(18.dp))
+                    WaveformSeekBar(trackKey = track.id.ifBlank { track.title }, progress = progress, onSeek = onSeek)
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = beforeTransport),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerIconButton(
+                            Icons.Outlined.Shuffle,
+                            if (state.shuffle) "Shuffle on" else "Shuffle off",
+                            onShuffle,
+                            active = state.shuffle
+                        )
+                        PlayerCircleTransportButton(Icons.Filled.SkipPrevious, "Previous song", onPrevious)
+                        PlayPauseButton(state, 68, onToggle, glow = false)
+                        PlayerCircleTransportButton(Icons.Filled.SkipNext, "Next song", onNext)
+                        PlayerIconButton(
+                            if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
+                            when (state.repeat) {
+                                Player.REPEAT_MODE_ONE -> "Repeat one"
+                                Player.REPEAT_MODE_ALL -> "Repeat all"
+                                else -> "Repeat off"
+                            },
+                            onRepeat,
+                            active = state.repeat != Player.REPEAT_MODE_OFF
+                        )
                     }
                     val status = state.error ?: state.message
                     if (status != null) {
+                        Spacer(Modifier.height(8.dp))
                         Text(status, color = playerAccent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(22.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { animateUpNext(true, 0f) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(40.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.36f))
+                        )
+                    }
             }
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .zIndex(0f)
-                    .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+                    .fillMaxWidth()
                     .height(maxSheetDp)
                     .graphicsLayer {
                         val p = expandProgress().coerceIn(0f, 1f)
                         val contentAlpha = ((p - 0.22f) / 0.58f).coerceIn(0f, 1f)
-                        translationY = sheetShiftPx
-                        alpha = contentAlpha
+                        if (expand <= 0.001f) {
+                            translationY = maxSheetPx + 100f
+                            alpha = 0f
+                        } else {
+                            translationY = sheetShiftPx
+                            alpha = (expand / 0.12f).coerceIn(0f, 1f) * contentAlpha
+                        }
                     }
-                    .clip(RoundedCornerShape(21.dp))
             ) {
                 // Slide the sheet with a translation. Changing its height while the
                 // finger is down makes the list jump back and forth.
@@ -654,91 +736,72 @@ private fun PlayerBottomCard(
     grabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
-    val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     Column(
         modifier.fillMaxWidth()
-            .clip(sheetShape)
-            .background(Color(0xFF0F1612))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), sheetShape)
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .background(Color(0xFF040A07))
+            .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         Column(grabModifier.fillMaxWidth()) {
-        Box(
-            Modifier.align(Alignment.CenterHorizontally).width(32.dp).height(3.dp)
-                .clip(CircleShape).background(Color(0xFF4F6658))
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF16221B)).padding(4.dp)
-        ) {
-            listOf("up" to "Up Next", "lyrics" to "Lyrics", "details" to "Details").forEach { (key, label) ->
-                val selected = panel == key
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) playerAccent else Color.Transparent)
-                        .clickable { onPanel(key) }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, color = if (selected) Color.Black else playerMuted, fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                }
-            }
-        }
-        if (panel == "up") {
+            Box(
+                Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp)
+                    .clip(CircleShape).background(Color.White.copy(alpha = 0.36f))
+            )
             Spacer(Modifier.height(14.dp))
-            Text("Next in queue", color = playerText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Up Next", color = playerText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Icon(
+                    Icons.AutoMirrored.Outlined.PlaylistAdd,
+                    contentDescription = "Up Next",
+                    tint = playerText,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (panel) {
-                "lyrics" -> Text(
-                    "Lyrics are currently unavailable.",
-                    color = playerMuted,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(vertical = 24.dp)
-                )
-                "details" -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    PlayerDetail("Title", track.title)
-                    PlayerDetail("Artist", track.artist)
-                    if (track.album.isNotBlank()) PlayerDetail("Album", track.album)
-                    if (track.duration > 0L) PlayerDetail("Duration", formatPlaybackTime(track.duration))
-                }
-                else -> {
-                    if (state.upNextIndices.isEmpty()) {
-                        Text("Nothing is queued next.", color = playerMuted, fontSize = 14.sp)
-                    } else {
-                        LazyColumn(
-                            Modifier.fillMaxSize(),
-                            state = queueListState,
-                            contentPadding = PaddingValues(bottom = 12.dp)
+            if (state.upNextIndices.isEmpty()) {
+                Text("Nothing is queued next.", color = playerMuted, fontSize = 14.sp)
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = queueListState,
+                    contentPadding = PaddingValues(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(state.upNextIndices, key = { it }) { index ->
+                        val queued = state.queue.getOrNull(index) ?: return@items
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onQueueItem(index) },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            items(state.upNextIndices, key = { it }) { index ->
-                                val queued = state.queue.getOrNull(index) ?: return@items
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { onQueueItem(index) }.padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AsyncImage(
-                                        queued.artworkUrl, contentDescription = null, imageLoader = loader,
-                                        modifier = Modifier.size(43.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            queued.title, color = playerText, fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            queued.artist + if (queued.duration > 0L) " · " + formatPlaybackTime(queued.duration) else "",
-                                            color = playerMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text("⋯", color = Color(0xFFCECECE), fontSize = 18.sp)
-                                }
+                            AsyncImage(
+                                queued.artworkUrl, contentDescription = null, imageLoader = loader,
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black),
+                                contentScale = ContentScale.Crop
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    queued.title, color = playerText, fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    queued.artist + if (queued.duration > 0L) " • " + formatPlaybackTime(queued.duration) else "",
+                                    color = playerMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Icon(
+                                Icons.Outlined.DragHandle,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.70f),
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
@@ -778,12 +841,12 @@ private fun PlayPauseButton(
         }
         return
     }
-    if (size >= 72) {
+    if (size >= 68) {
         val press = remember { MutableInteractionSource() }
         val pressed by press.collectIsPressedAsState()
         val scale = if (pressed) 0.95f else 1f
         Box(
-            Modifier.size(72.dp).graphicsLayer {
+            Modifier.size(size.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }.clip(CircleShape)
@@ -792,10 +855,10 @@ private fun PlayPauseButton(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = if (state.playing) "Pause" else "Play",
                 tint = Color.Black,
-                modifier = Modifier.size(33.dp)
+                modifier = Modifier.size(32.dp)
             )
         }
         return
@@ -819,8 +882,126 @@ private fun PlayPauseButton(
 
 @Composable
 private fun PlayerIconButton(icon: ImageVector, label: String, onClick: () -> Unit, active: Boolean = false, modifier: Modifier = Modifier) {
-    IconButton(onClick, modifier.size(48.dp)) {
-        Icon(icon, label, tint = if (active) playerAccent else playerText, modifier = Modifier.size(28.dp))
+    IconButton(onClick, modifier.size(44.dp)) {
+        Icon(icon, label, tint = if (active) playerAccent else playerText, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun PlayerCircleTransportButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF161C18))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = playerText, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun WaveformSeekBar(
+    trackKey: String,
+    progress: StateFlow<PlaybackProgress>,
+    onSeek: (Long) -> Unit
+) {
+    val sample = progress.collectAsStateWithLifecycle()
+    val dragFraction = remember { mutableStateOf<Float?>(null) }
+    val seek by rememberUpdatedState(onSeek)
+    val bars = remember(trackKey) {
+        val count = 44
+        val seed = trackKey.hashCode()
+        FloatArray(count) { i ->
+            val t = i.toFloat() / (count - 1).coerceAtLeast(1)
+            val envelope = 0.42f + 0.58f * sin(t * Math.PI).toFloat()
+            val wave1 = abs(sin(i * 0.62 + (seed and 0xFF) * 0.07)).toFloat()
+            val wave2 = abs(sin(i * 1.45 + ((seed ushr 8) and 0xFF) * 0.11)).toFloat()
+            val mix = (0.18f + 0.52f * wave1 + 0.30f * wave2) * envelope
+            mix.coerceIn(0.16f, 1f)
+        }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .semantics {
+                    contentDescription = "Seek song"
+                    setProgress { value ->
+                        seek(value.toLong().coerceAtLeast(0L))
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val fraction = (offset.x / width).coerceIn(0f, 1f)
+                        val duration = sample.value.duration
+                        if (duration > 0L) seek((fraction * duration).toLong())
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            dragFraction.value = (offset.x / width).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            dragFraction.value = (change.position.x / width).coerceIn(0f, 1f)
+                        },
+                        onDragCancel = { dragFraction.value = null },
+                        onDragEnd = {
+                            val fraction = dragFraction.value
+                            val duration = sample.value.duration
+                            dragFraction.value = null
+                            if (fraction != null && duration > 0L) seek((fraction * duration).toLong())
+                        }
+                    )
+                }
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val current = sample.value
+                val played = playedFraction(current, dragFraction.value)
+                val duration = current.duration.coerceAtLeast(1L).toFloat()
+                val buffered = if (current.duration <= 0L) played
+                else (current.buffered / duration).coerceIn(played, 1f)
+                val count = bars.size
+                val stroke = 3.2.dp.toPx()
+                val inset = stroke / 2f
+                val step = ((size.width - inset * 2f) / (count - 1).coerceAtLeast(1)).coerceAtLeast(1f)
+                val centerY = size.height / 2f
+                val maxHalf = (size.height - stroke) / 2f
+                for (i in 0 until count) {
+                    val x = inset + i * step
+                    val barFrac = i.toFloat() / (count - 1).coerceAtLeast(1)
+                    val half = (bars[i] * maxHalf).coerceAtLeast(stroke * 0.7f)
+                    val color = when {
+                        barFrac <= played -> playerAccent
+                        barFrac <= buffered -> Color.White.copy(alpha = 0.22f)
+                        else -> Color.White.copy(alpha = 0.13f)
+                    }
+                    drawLine(
+                        color = color,
+                        start = Offset(x, centerY - half),
+                        end = Offset(x, centerY + half),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        val clock = sample.value
+        val dragged = dragFraction.value
+        val shown = if (dragged != null && clock.duration > 0L) (dragged * clock.duration).toLong() else clock.position
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatPlaybackTime(shown), color = playerMuted, fontSize = 12.sp)
+            Text(formatPlaybackTime(clock.duration), color = playerMuted, fontSize = 12.sp)
+        }
     }
 }
 
@@ -957,14 +1138,14 @@ internal fun MorphingPlayerArtwork(
     if (BuildConfig.PLAYER_TERMINAL_MODE) return
     val density = LocalDensity.current
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val artSize = (screenWidth - 36.dp) * 0.86f
+    val artSize = (screenWidth - 36.dp).coerceAtLeast(180.dp)
     val artSizePx = with(density) { artSize.toPx().coerceAtLeast(1f) }
     val miniSizePx = with(density) { 42.dp.toPx() }
     val startXPx = with(density) { 12.dp.toPx() }
-    val endXPx = with(density) { ((screenWidth - artSize) / 2).toPx() }
+    val endXPx = with(density) { 18.dp.toPx() }
     val miniOffsetYPx = with(density) { 7.dp.toPx() }
     val endYPx = with(density) {
-        WindowInsets.safeDrawing.getTop(density).toFloat() + (8.dp + 52.dp + 14.dp).toPx()
+        WindowInsets.safeDrawing.getTop(density).toFloat() + (8.dp + 52.dp + 20.dp).toPx()
     }
     val context = LocalContext.current
     val targetPx = artSizePx.roundToInt().coerceAtLeast(1)
@@ -983,8 +1164,11 @@ internal fun MorphingPlayerArtwork(
             .graphicsLayer {
                 val p = progress().coerceIn(0f, 1f)
                 val active = p > 0.001f && p < 0.999f
-                alpha = if (active) 1f else 0f
-                if (active) {
+                if (!active) {
+                    alpha = 0f
+                    translationY = 10000f
+                } else {
+                    alpha = 1f
                     val startScale = (miniSizePx / artSizePx).coerceIn(0.05f, 1f)
                     val s = startScale + (1f - startScale) * p
                     val startY = collapsedTopPx() + miniOffsetYPx
@@ -993,7 +1177,7 @@ internal fun MorphingPlayerArtwork(
                     scaleY = s
                     translationX = startXPx + (endXPx - startXPx) * p
                     translationY = startY + (endYPx - startY) * p
-                    shape = RoundedCornerShape(lerpDp(4.dp, 18.dp, p))
+                    shape = RoundedCornerShape(lerpDp(4.dp, 24.dp, p))
                     clip = true
                 }
             }

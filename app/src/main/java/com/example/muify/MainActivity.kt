@@ -37,6 +37,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import kotlinx.coroutines.Job
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
@@ -206,18 +213,20 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f)
     }
     val screenHeightPx = rootHeightPx.toFloat().takeIf { it > 0f } ?: fallbackScreenHeightPx
-    fun animatePlayerTo(open: Boolean) {
+    fun animatePlayerTo(open: Boolean, velocityPxPerSec: Float = 0f) {
         playerAnimJob?.cancel()
         playerExpanded = open
         val start = playerProgressState.floatValue
         val target = if (open) 1f else 0f
+        val initialVelocity = (-velocityPxPerSec / screenHeightPx.coerceAtLeast(1f)).coerceIn(-12f, 12f)
         playerAnimJob = appScope.launch {
             animate(
                 initialValue = start,
                 targetValue = target,
+                initialVelocity = initialVelocity,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    stiffness = 750f
                 )
             ) { v, _ -> playerProgressState.floatValue = v }
         }
@@ -624,22 +633,21 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         val effectiveNavPx = if (showTabsRoot) navBarHeightPx else 0
         val effectiveMiniPx = if (showPlayerRoot && overlayTrack != null) miniPlayerHeightPx else 0
         val overlayCollapsedTopPx = (screenHeightPx - effectiveNavPx - effectiveMiniPx).coerceAtLeast(1f)
-        val playerSheetVisible by remember {
-            derivedStateOf { playerProgressState.floatValue > 0.001f }
-        }
         val miniBarVisible by remember {
             derivedStateOf { playerProgressState.floatValue < 0.45f }
         }
         val navBarVisible by remember {
             derivedStateOf { playerProgressState.floatValue < 0.999f }
         }
+        var miniDragging by remember { mutableStateOf(false) }
         val readProgress: () -> Float = { playerProgressState.floatValue }
         val readMorphing: () -> Boolean = {
             val v = playerProgressState.floatValue
             v > 0.001f && v < 0.999f
         }
+        val currentCollapsedTopPx by rememberUpdatedState(overlayCollapsedTopPx)
 
-        if (showPlayerRoot && overlayTrack != null && (playerExpanded || playerSheetVisible)) {
+        if (showPlayerRoot && overlayTrack != null) {
             ExpandedPlayer(
                 playback, playerModel.progress, playerModel.imageLoader,
                 onDismiss = { animatePlayerTo(false) },
@@ -649,61 +657,81 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                 onFavourite = { playerModel.favourite(homeModel::refresh) },
                 onSave = playerModel::saveOnDevice, onQueueItem = playerModel::jumpTo,
                 expandProgress = readProgress,
-                collapsedTopPx = { overlayCollapsedTopPx },
+                collapsedTopPx = { currentCollapsedTopPx },
                 onDragProgressDelta = { dy ->
                     playerAnimJob?.cancel()
                     playerProgressState.floatValue =
-                        (playerProgressState.floatValue - dy / overlayCollapsedTopPx).coerceIn(0f, 1f)
+                        (playerProgressState.floatValue - dy / currentCollapsedTopPx).coerceIn(0f, 1f)
                 },
                 onDragProgressEnd = { velocityY ->
-                    val open = playerProgressState.floatValue > 0.82f && velocityY <= 850f
-                    animatePlayerTo(open)
+                    val open = playerProgressState.floatValue > 0.80f && velocityY <= 650f
+                    animatePlayerTo(open, velocityY)
                 },
                 hideCoverArtwork = readMorphing
             )
         }
 
-        if (showPlayerRoot && overlayTrack != null && miniBarVisible) {
+        if (showPlayerRoot && overlayTrack != null && (miniBarVisible || miniDragging)) {
             val bottomOffsetDp = with(density) { effectiveNavPx.toDp() }
-            MiniPlayer(
-                playback, playerModel.progress, playerModel.imageLoader,
-                onOpen = { animatePlayerTo(true) },
-                onToggle = playerModel::toggle,
-                onSeek = playerModel::seek,
-                onFavourite = { playerModel.favourite(homeModel::refresh) },
-                onDragStart = {
-                    playerAnimJob?.cancel()
-                },
-                onDragDelta = { dy ->
-                    playerProgressState.floatValue =
-                        (playerProgressState.floatValue - dy / overlayCollapsedTopPx).coerceIn(0f, 1f)
-                },
-                onDragEnd = { velocityY ->
-                    val open = playerProgressState.floatValue > 0.16f || velocityY < -400f
-                    animatePlayerTo(open)
-                },
-                hideArtwork = readMorphing,
-                hideProgressBar = { playerProgressState.floatValue > 0.001f },
-                transparentBackground = { playerProgressState.floatValue > 0.001f },
-                modifier = Modifier
+            Box(
+                Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = bottomOffsetDp)
                     .then(if (!showTabsRoot) Modifier.navigationBarsPadding() else Modifier)
+                    .fillMaxWidth()
                     .onSizeChanged { if (it.height > 0) miniPlayerHeightPx = it.height }
-                    .graphicsLayer {
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                change.consume()
+                            } ?: return@awaitEachGesture
+                            val tracker = VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
+                            tracker.addPosition(drag.uptimeMillis, drag.position)
+                            playerAnimJob?.cancel()
+                            miniDragging = true
+                            val firstDy = drag.positionChange().y
+                            playerProgressState.floatValue =
+                                (playerProgressState.floatValue - firstDy / currentCollapsedTopPx).coerceIn(0f, 1f)
+                            val finished = verticalDrag(drag.id) { change ->
+                                val dy = change.positionChange().y
+                                change.consume()
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                playerProgressState.floatValue =
+                                    (playerProgressState.floatValue - dy / currentCollapsedTopPx).coerceIn(0f, 1f)
+                            }
+                            miniDragging = false
+                            val velocityY = if (finished) tracker.calculateVelocity().y else 0f
+                            val open = playerProgressState.floatValue > 0.16f || velocityY < -350f
+                            animatePlayerTo(open, velocityY)
+                        }
+                    }
+            ) {
+                MiniPlayer(
+                    playback, playerModel.progress, playerModel.imageLoader,
+                    onOpen = { animatePlayerTo(true) },
+                    onToggle = playerModel::toggle,
+                    onSeek = playerModel::seek,
+                    onFavourite = { playerModel.favourite(homeModel::refresh) },
+                    hideArtwork = readMorphing,
+                    hideProgressBar = { playerProgressState.floatValue > 0.001f },
+                    transparentBackground = { playerProgressState.floatValue > 0.001f },
+                    modifier = Modifier.graphicsLayer {
                         val p = playerProgressState.floatValue.coerceIn(0f, 1f)
-                        translationY = -p * overlayCollapsedTopPx
+                        translationY = -p * currentCollapsedTopPx
                         alpha = (1f - p / 0.42f).coerceIn(0f, 1f)
                     }
-            )
+                )
+            }
         }
 
-        if (showPlayerRoot && overlayTrack != null && (playerExpanded || playerSheetVisible)) {
+        if (showPlayerRoot && overlayTrack != null) {
             MorphingPlayerArtwork(
                 track = overlayTrack,
                 loader = playerModel.imageLoader,
                 progress = readProgress,
-                collapsedTopPx = { overlayCollapsedTopPx }
+                collapsedTopPx = { currentCollapsedTopPx }
             )
         }
 
