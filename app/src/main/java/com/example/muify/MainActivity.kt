@@ -40,8 +40,11 @@ import androidx.compose.animation.core.spring
 import kotlinx.coroutines.Job
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.verticalDrag
+import kotlin.math.abs
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -656,6 +659,51 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             derivedStateOf { playerProgressState.floatValue < 0.999f }
         }
         var miniDragging by remember { mutableStateOf(false) }
+        val miniSlideOffsetPx = remember { mutableFloatStateOf(0f) }
+        var miniSlideJob by remember { mutableStateOf<Job?>(null) }
+        val miniSwipeThresholdPx = with(density) { 68.dp.toPx() }
+        val miniMaxDragPx = with(density) { 148.dp.toPx() }
+        val miniSlideTravelPx = with(density) { 120.dp.toPx() }
+        fun settleMiniHorizontal(velocityX: Float) {
+            miniSlideJob?.cancel()
+            val current = miniSlideOffsetPx.floatValue
+            val goNext = current < -miniSwipeThresholdPx || velocityX < -550f
+            val goPrev = current > miniSwipeThresholdPx || velocityX > 550f
+            miniSlideJob = appScope.launch {
+                if (goNext || goPrev) {
+                    val exitTarget = if (goNext) -miniSlideTravelPx else miniSlideTravelPx
+                    animate(
+                        initialValue = current,
+                        targetValue = exitTarget,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 1100f
+                        )
+                    ) { v, _ -> miniSlideOffsetPx.floatValue = v }
+                    if (goNext) playerModel.next() else playerModel.previous()
+                    val enterStart = if (goNext) miniSlideTravelPx * 0.45f else -miniSlideTravelPx * 0.45f
+                    miniSlideOffsetPx.floatValue = enterStart
+                    animate(
+                        initialValue = enterStart,
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 750f
+                        )
+                    ) { v, _ -> miniSlideOffsetPx.floatValue = v }
+                } else {
+                    animate(
+                        initialValue = current,
+                        targetValue = 0f,
+                        initialVelocity = velocityX.coerceIn(-2500f, 2500f),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 750f
+                        )
+                    ) { v, _ -> miniSlideOffsetPx.floatValue = v }
+                }
+            }
+        }
         val readProgress: () -> Float = { playerProgressState.floatValue }
         val readMorphing: () -> Boolean = {
             val v = playerProgressState.floatValue
@@ -699,28 +747,50 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                            var overX = 0f
+                            var overY = 0f
+                            val drag = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                                overX = over.x
+                                overY = over.y
                                 change.consume()
                             } ?: return@awaitEachGesture
                             val tracker = VelocityTracker()
                             tracker.addPosition(down.uptimeMillis, down.position)
                             tracker.addPosition(drag.uptimeMillis, drag.position)
-                            playerAnimJob?.cancel()
-                            miniDragging = true
-                            val firstDy = drag.positionChange().y
-                            playerProgressState.floatValue =
-                                (playerProgressState.floatValue - firstDy / currentCollapsedTopPx).coerceIn(0f, 1f)
-                            val finished = verticalDrag(drag.id) { change ->
-                                val dy = change.positionChange().y
-                                change.consume()
-                                tracker.addPosition(change.uptimeMillis, change.position)
+                            val isHorizontal = abs(overX) >= abs(overY) && playerProgressState.floatValue <= 0.001f
+                            if (isHorizontal) {
+                                miniSlideJob?.cancel()
+                                miniSlideOffsetPx.floatValue =
+                                    (miniSlideOffsetPx.floatValue + overX).coerceIn(-miniMaxDragPx, miniMaxDragPx)
+                                val finished = horizontalDrag(drag.id) { change ->
+                                    val dx = change.positionChange().x
+                                    change.consume()
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    miniSlideOffsetPx.floatValue =
+                                        (miniSlideOffsetPx.floatValue + dx).coerceIn(-miniMaxDragPx, miniMaxDragPx)
+                                }
+                                val velocityX = if (finished) tracker.calculateVelocity().x else 0f
+                                settleMiniHorizontal(velocityX)
+                            } else {
+                                playerAnimJob?.cancel()
+                                miniSlideJob?.cancel()
+                                miniSlideOffsetPx.floatValue = 0f
+                                miniDragging = true
+                                val firstDy = overY
                                 playerProgressState.floatValue =
-                                    (playerProgressState.floatValue - dy / currentCollapsedTopPx).coerceIn(0f, 1f)
+                                    (playerProgressState.floatValue - firstDy / currentCollapsedTopPx).coerceIn(0f, 1f)
+                                val finished = verticalDrag(drag.id) { change ->
+                                    val dy = change.positionChange().y
+                                    change.consume()
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    playerProgressState.floatValue =
+                                        (playerProgressState.floatValue - dy / currentCollapsedTopPx).coerceIn(0f, 1f)
+                                }
+                                miniDragging = false
+                                val velocityY = if (finished) tracker.calculateVelocity().y else 0f
+                                val open = playerProgressState.floatValue > 0.16f || velocityY < -350f
+                                animatePlayerTo(open, velocityY)
                             }
-                            miniDragging = false
-                            val velocityY = if (finished) tracker.calculateVelocity().y else 0f
-                            val open = playerProgressState.floatValue > 0.16f || velocityY < -350f
-                            animatePlayerTo(open, velocityY)
                         }
                     }
             ) {
@@ -733,6 +803,7 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     hideArtwork = readMorphing,
                     hideProgressBar = { playerProgressState.floatValue > 0.001f },
                     transparentBackground = { playerProgressState.floatValue > 0.001f },
+                    contentSlideOffsetPx = { miniSlideOffsetPx.floatValue },
                     modifier = Modifier.graphicsLayer {
                         val p = playerProgressState.floatValue.coerceIn(0f, 1f)
                         translationY = -p * currentCollapsedTopPx

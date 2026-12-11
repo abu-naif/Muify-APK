@@ -66,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -117,10 +118,21 @@ fun MiniPlayer(
     hideArtwork: () -> Boolean = { false },
     hideProgressBar: () -> Boolean = { false },
     transparentBackground: () -> Boolean = { false },
+    contentSlideOffsetPx: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     val track = state.track ?: return
     val context = LocalContext.current
+    var dynamicBarColor by remember { mutableStateOf(MuifyColors.FlatHeavyFill) }
+    LaunchedEffect(track.artworkUrl) {
+        val extracted = extractDominantBackdropColor(context, loader, track.artworkUrl)
+        dynamicBarColor = extracted ?: MuifyColors.FlatHeavyFill
+    }
+    val animatedBarColor by animateColorAsState(
+        targetValue = dynamicBarColor,
+        animationSpec = tween(durationMillis = 420),
+        label = "miniPlayerDynamicBg"
+    )
     val artworkPx = with(LocalDensity.current) { 42.dp.roundToPx().coerceAtLeast(1) }
     val artwork = remember(context, track.artworkUrl, artworkPx) {
         ImageRequest.Builder(context)
@@ -140,7 +152,7 @@ fun MiniPlayer(
             .clickable(onClick = onOpen)
             .drawBehind {
                 if (!transparentBackground()) {
-                    drawRect(MuifyColors.FlatHeavyFill)
+                    drawRect(animatedBarColor)
                     drawRect(Color.White.copy(alpha = 0.08f), size = size.copy(height = 1.dp.toPx()))
                 }
             }
@@ -149,8 +161,18 @@ fun MiniPlayer(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(Modifier.weight(1f).clickable(onClick = onOpen)
-                .semantics { contentDescription = "Open now playing" }, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).clipToBounds()) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        val x = contentSlideOffsetPx()
+                        translationX = x
+                        alpha = (1f - (abs(x) / 320f)).coerceIn(0.15f, 1f)
+                    }
+                    .clickable(onClick = onOpen)
+                    .semantics { contentDescription = "Open now playing" },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 AsyncImage(artwork, null, imageLoader = loader,
                     modifier = Modifier.size(42.dp)
                         .graphicsLayer { alpha = if (hideArtwork()) 0f else 1f }
@@ -166,6 +188,7 @@ fun MiniPlayer(
                         Text(status, color = Color(0xFFCECECE), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
             }
             IconButton(
                 onClick = onFavourite,
@@ -456,10 +479,10 @@ fun ExpandedPlayer(
                 }
                 .drawBehind {
                     val p = expandProgress().coerceIn(0f, 1f)
-                    val topBg = lerpColor(MuifyColors.FlatHeavyFill, animatedTopColor, p)
+                    val topBg = animatedTopColor
                     val midTarget = lerpColor(animatedTopColor, playerBackground, 0.62f)
-                    val midBg = lerpColor(MuifyColors.FlatHeavyFill, midTarget, p)
-                    val bottomBg = lerpColor(MuifyColors.FlatHeavyFill, playerBackground, p)
+                    val midBg = lerpColor(animatedTopColor, midTarget, p)
+                    val bottomBg = lerpColor(animatedTopColor, playerBackground, p)
                     drawRect(
                         Brush.verticalGradient(
                             0.00f to topBg,
@@ -692,6 +715,7 @@ fun ExpandedPlayer(
                 // finger is down makes the list jump back and forth.
                 PlayerBottomCard(
                     panel, { panel = it }, state, track, loader, queueListState, onQueueItem,
+                    backdropColor = animatedTopColor,
                     grabModifier = Modifier,
                     modifier = Modifier
                         .fillMaxSize()
@@ -759,12 +783,19 @@ private fun PlayerBottomCard(
     loader: ImageLoader,
     queueListState: LazyListState,
     onQueueItem: (Int) -> Unit,
+    backdropColor: Color = MuifyColors.UpNextSurface,
     grabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier.fillMaxWidth()
-            .background(MuifyColors.UpNextSurface)
+            .background(
+                Brush.verticalGradient(
+                    0.00f to lerpColor(backdropColor, playerBackground, 0.22f),
+                    0.55f to lerpColor(backdropColor, playerBackground, 0.72f),
+                    1.00f to playerBackground
+                )
+            )
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         Column(grabModifier.fillMaxWidth()) {
