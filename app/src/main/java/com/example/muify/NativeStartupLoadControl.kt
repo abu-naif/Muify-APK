@@ -8,6 +8,10 @@ import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 
 internal const val SERVER_CONTINUATION_BUFFER_MS = 5_000L
+internal const val CELLULAR_MIN_BUFFER_MS = 10_000
+internal const val CELLULAR_MAX_BUFFER_MS = 15_000
+internal const val WIFI_MIN_BUFFER_MS = 15_000
+internal const val WIFI_MAX_BUFFER_MS = 50_000
 
 internal class NativeStartupGate(
     val targetMs: Long = NATIVE_STARTUP_BUFFER_MS,
@@ -25,10 +29,11 @@ internal class NativeStartupGate(
 
 @UnstableApi
 internal class NativeStartupLoadControl(
-    minBufferMs: Int = 15_000,
-    maxBufferMs: Int = 50_000,
+    minBufferMs: Int = WIFI_MIN_BUFFER_MS,
+    maxBufferMs: Int = WIFI_MAX_BUFFER_MS,
     bufferForPlaybackMs: Int = 500,
-    bufferForPlaybackAfterRebufferMs: Int = 1_500
+    bufferForPlaybackAfterRebufferMs: Int = 1_500,
+    private val isMeteredNetwork: () -> Boolean = { false }
 ) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
     minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs,
@@ -37,6 +42,7 @@ internal class NativeStartupLoadControl(
 ) {
     private val period = Timeline.Period()
     private val window = Timeline.Window()
+    private var cellularLoading = true
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val gate = gate(parameters)
@@ -53,6 +59,20 @@ internal class NativeStartupLoadControl(
         if (gate != null && !gate.opened && parameters.bufferedDurationUs < gate.targetMs * 1_000) {
             return true
         }
+        if (isMeteredNetwork()) {
+            val bufferedUs = parameters.bufferedDurationUs
+            val minUs = CELLULAR_MIN_BUFFER_MS * 1_000L
+            val maxUs = CELLULAR_MAX_BUFFER_MS * 1_000L
+            if (bufferedUs >= maxUs) {
+                cellularLoading = false
+                return false
+            }
+            if (bufferedUs < minUs) {
+                cellularLoading = true
+            }
+            return cellularLoading && super.shouldContinueLoading(parameters)
+        }
+        cellularLoading = true
         return super.shouldContinueLoading(parameters)
     }
 

@@ -14,8 +14,12 @@ import androidx.media3.exoplayer.upstream.Allocator
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.JsonObject
+
+internal const val SERVER_FIRST_BYTE_HEAD_START_MS = 1_500L
 
 @UnstableApi
 internal class HybridPlaybackCoordinator(
@@ -25,9 +29,10 @@ internal class HybridPlaybackCoordinator(
     private val directory: File,
     allocator: Allocator,
     private val cacheSource: (String) -> DataSource.Factory?,
-    private val serverSource: (String, String?) -> DataSource.Factory,
+    private val serverSource: (String, String?, (() -> Unit)?) -> DataSource.Factory,
+    private val cacheWrap: (String, DataSource.Factory) -> DataSource.Factory,
     private val diagnosticsEnabled: Boolean,
-    private val started: (String?) -> Unit
+    private val started: (String?, String?, Boolean, Boolean) -> Unit
 ) {
     private enum class State { BUFFERING, VERIFYING, PREBUFFERING, SERVER_ONLY, FALLBACK, RELEASED }
     private class Session(
@@ -105,15 +110,18 @@ internal class HybridPlaybackCoordinator(
 
         val directStreamUrl = item.storedStreamUrl()
         val statusLabel = item.storedStatus()
+        val cacheKey = libraryTrackId ?: video.takeIf { it.length == 11 }
+        val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        d.terminal("Network: ${if (metered) "CELLULAR/metered (10-15s buffer, keep cache only if full)" else "WI-FI/unmetered (15-50s buffer, keep cache >=50%)"}")
         d.terminal("Track: id=${libraryTrackId ?: "none"} | videoId=${video.ifBlank { "none" }} | status=$statusLabel | streamUrl=${if (directStreamUrl != null) "yes" else "no"}")
 
         // Step 0: Local phone check (offline storage or complete ExoPlayer SimpleCache) — no race.
-        if (libraryTrackId != null) {
-            val localFactory = withContext(Dispatchers.IO) { cacheSource(libraryTrackId) }
+        if (cacheKey != null) {
+            val localFactory = withContext(Dispatchers.IO) { cacheSource(cacheKey) }
             if (localFactory != null) {
                 d.terminal("Step 0 (Local): HIT — playing from phone storage/cache (no race).")
                 val localWinner = try {
-                    verify(Candidate("Phone cache", libraryTrackId, uri(), localFactory, cacheKey = libraryTrackId))
+                    verify(Candidate("Phone cache", libraryTrackId, uri(), localFactory, cacheKey = cacheKey))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -126,22 +134,30 @@ internal class HybridPlaybackCoordinator(
                     restoreItem = item
                     active = null
                     d.mode = "LOCAL_CACHE"
-                    d.terminal("WINNER: Phone cache | mode=LOCAL_CACHE | cache=ExoAudioCache($libraryTrackId)")
-                    install(player, checkNotNull(localWinner.preloaded).mediaItem, localWinner.track, position)
+                    d.terminal("WINNER: Phone cache | mode=LOCAL_CACHE | cache=ExoAudioCache($cacheKey)")
+                    install(
+                        player,
+                        checkNotNull(localWinner.preloaded).mediaItem,
+                        localWinner.track,
+                        cacheKey = cacheKey,
+                        playedFromServer = false,
+                        wasAlreadyCached = true,
+                        position = position
+                    )
                     return@supervisorScope true
                 }
             } else {
                 d.terminal("Step 0 (Local): MISS — not cached on phone.")
             }
         } else {
-            d.terminal("Step 0 (Local): skipped (no library track ID).")
+            d.terminal("Step 0 (Local): skipped (no cache key).")
         }
 
         val formats = withContext(Dispatchers.Default) { supportedAudioFormats }
         val requestId = UUID.randomUUID()
         val isCaseA = libraryTrackId != null && statusLabel == "ready" && !directStreamUrl.isNullOrBlank()
         if (isCaseA) {
-            d.terminal("Route: Case A (ready + streamUrl) → racing Muify direct (/api/stream) vs NewPipe.")
+            d.terminal("Route: Case A (ready + streamUrl) → Muify direct first (1.5s head start before NewPipe).")
         } else {
             d.terminal("Route: Case B (status=$statusLabel, streamUrl=${if (directStreamUrl != null) "yes" else "no"}) → racing /api/playback/prepare vs NewPipe.")
         }
@@ -189,7 +205,7 @@ internal class HybridPlaybackCoordinator(
                 val track = status.hybridText("trackId") ?: throw IOException("Missing track ID")
                 if (status.obj("permanent")?.hybridText("status") == "ready") {
                     d.terminal("Muify server: opening permanent audio.")
-                    return verify(Candidate("Muify server", track, uri(), serverSource(track, null), cacheKey = track))
+                    return verify(Candidate("Muify server", track, uri(), serverSource(track, null, null), cacheKey = track))
                 }
                 val id = lease
                 val original = status.obj("original")
@@ -225,24 +241,104 @@ internal class HybridPlaybackCoordinator(
             return null
         }
 
+        suspend fun runNewPipe(): Candidate? {
+            if (video.length != 11) return null
+            if (formats.isEmpty()) {
+                d.terminal("NewPipe skipped: no compatible AAC or Opus decoder.")
+                return null
+            }
+            fun wrapNewPipe(audio: NativeAudioResolver.ResolvedAudio): DataSource.Factory {
+                val raw = NewPipeAudioResolver.source(audio, d::terminal)
+                return if (cacheKey != null) cacheWrap(cacheKey, raw) else raw
+            }
+            val cached = NewPipeAudioResolver.cached(video, formats)
+            if (cached != null) {
+                d.terminal("NewPipe: reusing pre-resolved audio (itag ${cached.formatId}).")
+                val ready = try {
+                    verify(Candidate("NewPipe", item.libraryId(), uri(),
+                        wrapNewPipe(cached), directAudio = cached.resource, cacheKey = cacheKey))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+                if (ready != null) return ready
+                NewPipeAudioResolver.invalidate(video)
+                d.terminal("NewPipe: pre-resolved source failed. Falling back to a fresh lookup.")
+            }
+            d.terminal("NewPipe: looking up direct audio in parallel.")
+            repeat(2) { index ->
+                val attemptNumber = index + 1
+                val candidate = try {
+                    val audio = withTimeoutOrNull(20_000) {
+                        val candidates = NewPipeAudioResolver.lookup(video, formats)
+                        d.terminal("NewPipe attempt $attemptNumber: found ${candidates.size} compatible URLs. Probing in parallel.")
+                        NewPipeAudioResolver.verify(candidates, d::terminal)
+                    }
+                    if (audio == null) {
+                        d.terminal("NewPipe attempt $attemptNumber: no direct audio source passed the range check in time.")
+                        null
+                    } else {
+                        d.terminal("NewPipe attempt $attemptNumber: verified itag ${audio.formatId} (${audio.container}/${audio.codec}).")
+                        verify(Candidate("NewPipe", item.libraryId(), uri(),
+                            wrapNewPipe(audio), directAudio = audio.resource, cacheKey = cacheKey))
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: LinkageError) {
+                    val type = error.javaClass.simpleName
+                    val missingClass = error.message?.let { missingClassPattern.find(it)?.groupValues?.get(1) }
+                    val detail = missingClass?.let { "$type: $it" } ?: type
+                    d.terminal("NewPipe could not load a runtime component ($detail). Other sources can continue.")
+                    android.util.Log.e("MuifyPlayback", "NewPipe runtime failure: $detail")
+                    return null
+                } catch (error: Exception) {
+                    d.terminal("NewPipe attempt $attemptNumber failed. ${NewPipeAudioResolver.failureDetail(error)}")
+                    null
+                }
+                if (candidate != null) return candidate
+                currentCoroutineContext().ensureActive()
+                if (index == 0) d.terminal("NewPipe: retrying once. The other sources are still in the race.")
+            }
+            return null
+        }
+
+        val serverFirstByte = CompletableDeferred<Unit>()
+        val serverFailedEarly = CompletableDeferred<Unit>()
+        val newPipeJobRef = AtomicReference<Job?>(null)
+        val onServerFirstByte: () -> Unit = {
+            if (serverFirstByte.complete(Unit)) {
+                val elapsedMs = d.elapsed()
+                val runningNewPipe = newPipeJobRef.get()
+                if (runningNewPipe != null && runningNewPipe.isActive) {
+                    d.terminal("Muify direct: first audio byte in ${elapsedMs}ms — cancelling NewPipe.")
+                    runningNewPipe.cancel()
+                } else {
+                    d.terminal("Muify direct: first audio byte in ${elapsedMs}ms (within 1.5s) — NewPipe skipped.")
+                }
+            }
+        }
+
         val server = launchCandidate(if (isCaseA) "Muify direct" else "Muify server") {
             if (isCaseA && libraryTrackId != null) {
-                d.terminal("Muify direct: opening permanent stream alongside NewPipe.")
+                d.terminal("Muify direct: waiting for first audio byte (1.5s head start before NewPipe)…")
                 try {
                     verify(
                         Candidate(
                             name = "Muify direct",
                             track = libraryTrackId,
                             uri = uri(),
-                            factory = serverSource(libraryTrackId, directStreamUrl),
+                            factory = serverSource(libraryTrackId, directStreamUrl, onServerFirstByte),
                             cacheKey = libraryTrackId
                         )
                     )?.let { return@launchCandidate it }
+                    serverFailedEarly.complete(Unit)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    serverFailedEarly.complete(Unit)
                     if (isHttp404(error)) {
-                        d.terminal("Muify direct returned HTTP 404. Falling back to /api/playback/prepare while NewPipe continues.")
+                        d.terminal("Muify direct returned HTTP 404 after ${d.elapsed()}ms. Falling back to /api/playback/prepare while NewPipe starts.")
                         return@launchCandidate runServerPrepare()
                     }
                     throw error
@@ -252,69 +348,32 @@ internal class HybridPlaybackCoordinator(
             runServerPrepare()
         }
 
-        val newPipe = if (video.length == 11) {
-            launchCandidate("NewPipe") {
-                if (formats.isEmpty()) {
-                    d.terminal("NewPipe skipped: no compatible AAC or Opus decoder.")
-                    return@launchCandidate null
-                }
-                val cached = NewPipeAudioResolver.cached(video, formats)
-                if (cached != null) {
-                    d.terminal("NewPipe: reusing pre-resolved audio (itag ${cached.formatId}).")
-                    val ready = try {
-                        verify(Candidate("NewPipe", item.libraryId(), uri(),
-                            NewPipeAudioResolver.source(cached, d::terminal), directAudio = cached.resource))
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (ready != null) return@launchCandidate ready
-                    NewPipeAudioResolver.invalidate(video)
-                    d.terminal("NewPipe: pre-resolved source failed. Falling back to a fresh lookup.")
-                }
-                d.terminal("NewPipe: looking up direct audio in parallel.")
-                repeat(2) { index ->
-                    val attemptNumber = index + 1
-                    val candidate = try {
-                        val audio = withTimeoutOrNull(20_000) {
-                            val candidates = NewPipeAudioResolver.lookup(video, formats)
-                            d.terminal("NewPipe attempt $attemptNumber: found ${candidates.size} compatible URLs. Probing in parallel.")
-                            NewPipeAudioResolver.verify(candidates, d::terminal)
+        val staggerJob = if (video.length == 11) {
+            if (isCaseA) {
+                launch {
+                    withTimeoutOrNull(SERVER_FIRST_BYTE_HEAD_START_MS) {
+                        select<Unit> {
+                            serverFirstByte.onAwait {}
+                            serverFailedEarly.onAwait {}
                         }
-                        if (audio == null) {
-                            d.terminal("NewPipe attempt $attemptNumber: no direct audio source passed the range check in time.")
-                            null
-                        } else {
-                            d.terminal("NewPipe attempt $attemptNumber: verified itag ${audio.formatId} (${audio.container}/${audio.codec}).")
-                            verify(Candidate("NewPipe", item.libraryId(), uri(),
-                                NewPipeAudioResolver.source(audio, d::terminal), directAudio = audio.resource))
-                        }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: LinkageError) {
-                        val type = error.javaClass.simpleName
-                        val missingClass = error.message?.let { missingClassPattern.find(it)?.groupValues?.get(1) }
-                        val detail = missingClass?.let { "$type: $it" } ?: type
-                        d.terminal("NewPipe could not load a runtime component ($detail). Other sources can continue.")
-                        android.util.Log.e("MuifyPlayback", "NewPipe runtime failure: $detail")
-                        return@launchCandidate null
-                    } catch (error: Exception) {
-                        d.terminal("NewPipe attempt $attemptNumber failed. ${NewPipeAudioResolver.failureDetail(error)}")
-                        null
                     }
-                    if (candidate != null) return@launchCandidate candidate
-                    currentCoroutineContext().ensureActive()
-                    if (index == 0) d.terminal("NewPipe: retrying once. The other sources are still in the race.")
+                    if (serverFirstByte.isCompleted) {
+                        finished.trySend(null)
+                        return@launch
+                    }
+                    d.terminal("Muify direct: no audio byte after ${d.elapsed()}ms — starting NewPipe in parallel.")
+                    newPipeJobRef.set(launchCandidate("NewPipe") { runNewPipe() })
                 }
+            } else {
+                newPipeJobRef.set(launchCandidate("NewPipe") { runNewPipe() })
                 null
             }
         } else null
 
-        val jobs = listOfNotNull(server, newPipe)
+        val expectedResults = if (video.length == 11) 2 else 1
         try {
             val winner = withTimeoutOrNull(90_000) {
-                repeat(jobs.size) {
+                repeat(expectedResults) {
                     val candidate = finished.receive()
                     if (candidate != null) return@withTimeoutOrNull candidate
                 }
@@ -344,12 +403,23 @@ internal class HybridPlaybackCoordinator(
             if (winner.name == "Muify direct") {
                 d.mode = "DIRECT_PERMANENT"
             }
+            val playedFromServer = winner.name == "Muify direct" || winner.name == "Muify server"
             val cacheNote = winner.cacheKey?.let { "ExoAudioCache($it)" } ?: "none (temporary)"
-            d.terminal("WINNER: ${winner.name} | mode=${d.mode} | cache=$cacheNote")
-            install(player, checkNotNull(winner.preloaded).mediaItem, winner.track, position)
+            d.terminal("WINNER: ${winner.name} in ${d.elapsed()}ms | mode=${d.mode} | cache=$cacheNote")
+            install(
+                player,
+                checkNotNull(winner.preloaded).mediaItem,
+                winner.track,
+                cacheKey = winner.cacheKey,
+                playedFromServer = playedFromServer,
+                wasAlreadyCached = false,
+                position = position
+            )
             true
         } finally {
-            jobs.forEach { it.cancel() }
+            staggerJob?.cancel()
+            server.cancel()
+            newPipeJobRef.get()?.cancel()
             for (source in preparedSources) {
                 if (source !== committed?.preloaded) source.releasePreloadMediaSource()
             }
@@ -451,7 +521,7 @@ internal class HybridPlaybackCoordinator(
                     else -> d.mode
                 }
                 d.event("FIRST_AUDIO", "evidence=advancing_playhead initialProvider=${d.initialMode}")
-                d.terminal("Playback started. The playhead is advancing.")
+                d.terminal("Playback started in ${d.firstAudioMs}ms (${d.initialMode}). Playhead advancing.")
                 if (d.initialMode == "NEWPIPE_DIRECT") d.event("NATIVE_FIRST_PLAYBACK")
             }
             d.positionMs = position
@@ -501,6 +571,7 @@ internal class HybridPlaybackCoordinator(
 
     private fun install(
         player: ExoPlayer, replacement: MediaItem, track: String?,
+        cacheKey: String?, playedFromServer: Boolean, wasAlreadyCached: Boolean,
         position: Long = player.currentPosition, play: Boolean = player.playWhenReady
     ) {
         val index = player.currentMediaItemIndex
@@ -510,7 +581,7 @@ internal class HybridPlaybackCoordinator(
             player.seekTo(index, position.coerceAtLeast(0))
             player.prepare()
             player.playWhenReady = play
-            started(track)
+            started(track, cacheKey, playedFromServer, wasAlreadyCached)
         } finally {
             installing = false
         }
