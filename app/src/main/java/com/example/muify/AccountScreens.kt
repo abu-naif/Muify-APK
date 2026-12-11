@@ -24,13 +24,14 @@ import coil.compose.AsyncImage
 import java.text.DateFormat
 import java.util.Date
 
-private val ink = Color(0xFF000000)
-private val card = Color(0xFF101814)
-private val paper = Color(0xFFFFFFFF)
-private val mist = Color(0xFFCECECE)
-private val gold = Color(0xFF1ED760)
-private val accent = Color(0xFF1ED760)
-private val menu = Color(0xFF121C16)
+import com.example.muify.ui.theme.MuifyColors
+private val ink = MuifyColors.Background
+private val card = MuifyColors.Surface
+private val paper = MuifyColors.Foreground
+private val mist = MuifyColors.Muted
+private val gold = MuifyColors.Accent
+private val accent = MuifyColors.Accent
+private val menu = MuifyColors.OverflowMenu
 
 @Composable
 fun ProfileMenu(
@@ -105,9 +106,9 @@ fun ProfilePage(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), Color(0xFF13241A))
-            StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), Color(0xFF102A1E))
-            StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), Color(0xFF13241A))
+            StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), MuifyColors.ProfileStatTile)
+            StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), MuifyColors.ProfileStatTile)
+            StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), MuifyColors.ProfileStatTile)
         }
         ActionRow("Settings", onSettings)
         ActionRow("Listening history", onHistory)
@@ -270,7 +271,7 @@ fun SettingsPage(
             colors = ButtonDefaults.buttonColors(
                 containerColor = accent,
                 contentColor = Color.Black,
-                disabledContainerColor = Color(0xFF16221B),
+                disabledContainerColor = MuifyColors.Placeholder,
                 disabledContentColor = mist
             )
         ) { Text(if (saving) "Saving…" else "Save", fontWeight = FontWeight.SemiBold) }
@@ -315,7 +316,7 @@ fun HistoryPage(
                     model = event.track.artworkUrl,
                     contentDescription = event.track.title,
                     imageLoader = loader ?: coil.Coil.imageLoader(androidx.compose.ui.platform.LocalContext.current),
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF16221B)),
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(MuifyColors.Placeholder),
                     contentScale = ContentScale.Crop
                 )
                 Spacer(Modifier.width(12.dp))

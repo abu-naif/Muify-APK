@@ -42,14 +42,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.time.Duration.Companion.seconds
+import com.example.muify.ui.theme.MuifyColors
 import kotlinx.coroutines.delay
 
-private val paper = Color(0xFFFFFFFF)
-private val mist = Color(0xFFCECECE)
-private val gold = Color(0xFF1ED760)
-private val accent = Color(0xFF1ED760)
-private val inkText = Color.Black
-private val card = Color(0xFF101814)
+private val paper = MuifyColors.Foreground
+private val mist = MuifyColors.Muted
+private val gold = MuifyColors.Accent
+private val accent = MuifyColors.Accent
+private val inkText = MuifyColors.OnAccent
+private val card = MuifyColors.Surface
 private val fieldFill = Color.Black.copy(alpha = 0.25f)
 private val hairline = Color.White.copy(alpha = 0.10f)
 
@@ -83,11 +84,11 @@ fun SignedOutScreens(
 @Composable
 private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(pageCount = { welcomePages.size })
-    Box(modifier.fillMaxSize().background(Color(0xFF000000))) {
+    Box(modifier.fillMaxSize().background(MuifyColors.Background)) {
         Canvas(Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
-                    listOf(Color(0xFF0E4224), Color(0xFF072112), Color.Transparent),
+                    listOf(MuifyColors.WelcomeRadialStart, MuifyColors.WelcomeRadialMid, Color.Transparent),
                     center = Offset(size.width * 0.2f, 0f),
                     radius = size.height * 0.62f
                 )
@@ -175,7 +176,7 @@ private fun WelcomeWave(modifier: Modifier = Modifier) {
         drawPath(
             ribbon,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF1ED760), Color(0xFF3BE477), Color(0x331ED760)),
+                colors = listOf(MuifyColors.Accent, MuifyColors.Accent.copy(alpha = 0.85f), MuifyColors.Accent.copy(alpha = 0.20f)),
                 start = Offset(0f, h * 0.08f),
                 end = Offset(w, h * 0.42f)
             )
@@ -189,7 +190,7 @@ private fun WelcomeWave(modifier: Modifier = Modifier) {
         drawPath(
             glow,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0x661ED760), Color(0x001ED760)),
+                colors = listOf(MuifyColors.Accent.copy(alpha = 0.40f), MuifyColors.Accent.copy(alpha = 0f)),
                 start = Offset(0f, h * 0.26f),
                 end = Offset(w * 0.8f, h * 0.52f)
             )
@@ -333,7 +334,7 @@ fun SubscriptionGate(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(32.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF0E2B1A), Color(0xFF08140D))))
+                .background(Brush.linearGradient(listOf(MuifyColors.TopWashTop, MuifyColors.TopWashLow)))
                 .border(1.dp, gold.copy(alpha = 0.15f), RoundedCornerShape(32.dp))
                 .padding(24.dp)
         ) {

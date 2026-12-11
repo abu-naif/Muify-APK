@@ -56,12 +56,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.muify.ui.theme.MuifyColors
 import androidx.compose.ui.unit.sp
 
-private val browseText = Color(0xFFFFFFFF)
-private val browseMuted = Color(0xFFCECECE)
-private val browseAccent = Color(0xFF1ED760)
-private val browseSurface = Color(0xFF101814)
+private val browseText = MuifyColors.Foreground
+private val browseMuted = MuifyColors.Muted
+private val browseAccent = MuifyColors.Accent
+private val browseSurface = MuifyColors.Surface
 
 @Composable
 private fun CategoryButton(label: String, selected: Boolean, modifier: Modifier, icon: String? = null, onClick: () -> Unit) {
@@ -339,7 +340,7 @@ fun SearchScreen(
                         .align(Alignment.CenterStart)
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF132219).copy(alpha = 0.65f))
+                        .background(MuifyColors.OutlinedHeaderButton)
                         .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                         .clickable(onClick = onProfile),
                     contentAlignment = Alignment.Center
@@ -363,7 +364,7 @@ fun SearchScreen(
                         .align(Alignment.CenterEnd)
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF132219).copy(alpha = 0.65f))
+                        .background(MuifyColors.OutlinedHeaderButton)
                         .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                         .clickable {
                             focused = true
@@ -689,7 +690,7 @@ private fun BrowseAllTile(
         modifier
             .height(118.dp)
             .clip(shape)
-            .background(Color(0xFF101814))
+            .background(MuifyColors.Surface)
             .clickable(onClick = onClick)
     ) {
         Image(
@@ -837,7 +838,7 @@ private fun PopularSearchCard(
     Box(
         modifier.height(112.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF0C2E1B), Color(0xFF195232))))
+            .background(Brush.horizontalGradient(listOf(MuifyColors.TopWashTop, MuifyColors.HeroCard)))
             .clickable(onClick = onClick)
     ) {
         if (!track.artworkUrl.isNullOrBlank()) {
@@ -851,7 +852,7 @@ private fun PopularSearchCard(
         }
         Box(
             Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(listOf(Color(0xCC06110B), Color(0x6606110B)))
+                Brush.horizontalGradient(listOf(MuifyColors.Background.copy(alpha = 0.80f), MuifyColors.Background.copy(alpha = 0.40f)))
             )
         )
         Column(
@@ -891,7 +892,7 @@ private fun SearchTopResult(
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF16221B))) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(MuifyColors.Placeholder)) {
                 AsyncImage(song.artwork, contentDescription = song.title, imageLoader = loader,
                     modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             }
@@ -933,7 +934,7 @@ private fun SearchPlaceholder() {
         repeat(4) { index ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF16221B))
+                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MuifyColors.Placeholder)
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -941,13 +942,13 @@ private fun SearchPlaceholder() {
                         Modifier.fillMaxWidth(if (index % 2 == 0) 0.72f else 0.56f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF16221B))
+                            .background(MuifyColors.Placeholder)
                     )
                     Box(
                         Modifier.fillMaxWidth(0.34f)
                             .height(10.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF1E3026))
+                            .background(MuifyColors.HeroCard)
                     )
                 }
             }
@@ -1036,7 +1037,7 @@ private fun SearchResultRow(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(48.dp).clip(artShape).background(Color(0xFF16221B))) {
+        Box(Modifier.size(48.dp).clip(artShape).background(MuifyColors.Placeholder)) {
             AsyncImage(artwork, null, imageLoader = loader, modifier = Modifier.fillMaxSize(),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }
@@ -1062,7 +1063,7 @@ private fun SearchResultRow(
 @Composable
 private fun SongSummary(song: Song) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).background(Color(0xFF16221B), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(MuifyColors.Placeholder, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
             Text("♪", color = browseAccent, fontSize = 26.sp)
         }
         Spacer(Modifier.width(12.dp))

@@ -72,16 +72,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.muify.ui.theme.MuifyColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
-private val Background = Color(0xFF000000)
-private val BackgroundBottom = Color(0xFF000000)
-private val Surface = Color(0xFF101814)
-private val Accent = Color(0xFF1ED760)
-private val Foreground = Color(0xFFFFFFFF)
-private val Muted = Color(0xFFCECECE)
-private val FlatChipFill = Color(0xFF141E18).copy(alpha = 0.78f)
-private val FlatHeavyFill = Color(0xFF111914)
+private val Background = MuifyColors.Background
+private val BackgroundBottom = MuifyColors.Background
+private val Surface = MuifyColors.Surface
+private val Accent = MuifyColors.Accent
+private val Foreground = MuifyColors.Foreground
+private val Muted = MuifyColors.Muted
+private val FlatChipFill = MuifyColors.FlatChipFill
+private val FlatHeavyFill = MuifyColors.FlatHeavyFill
 private val FlatBorder = Color.White.copy(alpha = 0.11f)
 
 internal val LocalMuifyBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
@@ -110,21 +111,19 @@ internal fun Modifier.muifyTopWashBackground(
     translate(top = -shift) {
         drawRect(
             brush = Brush.verticalGradient(
-                0.00f to Color(0xFF0D3D22).copy(alpha = 0.86f),
-                0.15f to Color(0xFF0A301A).copy(alpha = 0.66f),
-                0.32f to Color(0xFF072212).copy(alpha = 0.44f),
-                0.50f to Color(0xFF05170C).copy(alpha = 0.24f),
-                0.68f to Color(0xFF030D07).copy(alpha = 0.11f),
-                0.85f to Color(0xFF010603).copy(alpha = 0.04f),
+                0.00f to MuifyColors.TopWashTop.copy(alpha = 0.88f),
+                0.22f to MuifyColors.TopWashMid.copy(alpha = 0.64f),
+                0.48f to MuifyColors.TopWashLow.copy(alpha = 0.36f),
+                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.12f),
                 1.00f to Color.Transparent
             ),
             size = size.copy(height = glowReach)
         )
         drawRect(
             brush = Brush.radialGradient(
-                0.00f to Color(0xFF1ED760).copy(alpha = 0.22f),
-                0.38f to Color(0xFF0F4A28).copy(alpha = 0.16f),
-                0.72f to Color(0xFF061E10).copy(alpha = 0.06f),
+                0.00f to MuifyColors.Accent.copy(alpha = 0.16f),
+                0.42f to MuifyColors.TopWashTop.copy(alpha = 0.14f),
+                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.05f),
                 1.00f to Color.Transparent,
                 center = Offset(size.width * 0.18f, 0f),
                 radius = size.width * 1.15f
@@ -146,7 +145,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(0xFF0A0F0C.toInt())
+            navigationBarStyle = SystemBarStyle.dark(0xFF171A1C.toInt())
         )
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -849,13 +848,13 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(if (premium) Accent else Color(0xFF18241D))
+                .background(if (premium) Accent else MuifyColors.Placeholder)
                 .clickable(onClick = onProfile),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = initial,
-                color = if (premium) Color.Black else Foreground,
+                color = if (premium) MuifyColors.OnAccent else Foreground,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp
             )
@@ -1001,7 +1000,7 @@ fun ShelfCard(
     Column(
         modifier = modifier
             .background(
-                Color(0xFF141E18),
+                MuifyColors.Surface,
                 RoundedCornerShape(17.dp)
             )
     ) {
@@ -1010,7 +1009,7 @@ fun ShelfCard(
                 .fillMaxWidth()
                 .height(122.dp)
                 .background(
-                    Color(0xFF0E1612),
+                    MuifyColors.Placeholder,
                     RoundedCornerShape(
                         topStart = 17.dp,
                         topEnd = 17.dp
@@ -1061,7 +1060,7 @@ fun BottomNavigation(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF0A0F0C))
+            .background(MuifyColors.BottomNav)
             .navigationBarsPadding()
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
@@ -1074,7 +1073,7 @@ fun BottomNavigation(
         ) {
             tabs.forEachIndexed { index, (title, icon) ->
                 val selected = index == selectedTab
-                val color = if (selected) Accent else Color(0xFFCECECE).copy(alpha = 0.72f)
+                val color = if (selected) Accent else MuifyColors.Muted.copy(alpha = 0.72f)
                 Column(
                     modifier = Modifier
                         .weight(1f)

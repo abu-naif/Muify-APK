@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import kotlinx.coroutines.withContext
+import com.example.muify.ui.theme.MuifyColors
 import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -73,11 +74,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 @OptIn(ExperimentalCoroutinesApi::class)
 internal val artworkDecodeDispatcher = Dispatchers.IO.limitedParallelism(2)
 
-private val paper = Color(0xFFFFFFFF)
-private val mist = Color(0xFFCECECE)
-private val pink = Color(0xFF1ED760)
-private val card = Color(0xFF101814)
-private val raised = Color(0xFF16221B)
+private val paper = MuifyColors.Foreground
+private val mist = MuifyColors.Muted
+private val pink = MuifyColors.Accent
+private val card = MuifyColors.Surface
+private val raised = MuifyColors.Placeholder
 
 private val homeGenres = listOf(
     "Pop" to R.drawable.genre_pop,
@@ -492,7 +493,7 @@ fun AlbumDetailPage(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
-                drawRect(Color.Black)
+                drawRect(MuifyColors.Background)
                 val shift = if (listState.firstVisibleItemIndex == 0) {
                     listState.firstVisibleItemScrollOffset.toFloat() * 1.35f
                 } else {
@@ -503,11 +504,10 @@ fun AlbumDetailPage(
                     translate(top = -shift) {
                         drawRect(
                             brush = Brush.verticalGradient(
-                                0.00f to Color(0xFF0D3D22).copy(alpha = 0.86f),
-                                0.18f to Color(0xFF0A301A).copy(alpha = 0.64f),
-                                0.38f to Color(0xFF072212).copy(alpha = 0.42f),
-                                0.58f to Color(0xFF05170C).copy(alpha = 0.22f),
-                                0.78f to Color(0xFF030D07).copy(alpha = 0.09f),
+                                0.00f to MuifyColors.TopWashTop.copy(alpha = 0.88f),
+                                0.24f to MuifyColors.TopWashMid.copy(alpha = 0.62f),
+                                0.56f to MuifyColors.TopWashLow.copy(alpha = 0.30f),
+                                0.82f to MuifyColors.TopWashLow.copy(alpha = 0.10f),
                                 1.00f to Color.Transparent
                             ),
                             size = size.copy(height = glowHeight)
@@ -856,7 +856,7 @@ private fun RecommendedCard(
     Row(
         Modifier.fillMaxWidth().height(145.dp)
             .clip(RoundedCornerShape(15.dp))
-            .background(Color(0xFF14281C))
+            .background(MuifyColors.HeroCard)
             .clickable(onClick = onPlay)
     ) {
         if (!track.artworkUrl.isNullOrBlank()) {

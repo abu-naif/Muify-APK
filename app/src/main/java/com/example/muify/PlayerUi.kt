@@ -88,12 +88,13 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import coil.size.Precision
+import com.example.muify.ui.theme.MuifyColors
 import coil.size.Scale
 
-private val playerBackground = Color(0xFF000000)
-private val playerText = Color(0xFFFFFFFF)
-private val playerMuted = Color(0xFFCECECE)
-private val playerAccent = Color(0xFF1ED760)
+private val playerBackground = MuifyColors.Background
+private val playerText = MuifyColors.Foreground
+private val playerMuted = MuifyColors.Muted
+private val playerAccent = MuifyColors.Accent
 
 @Composable
 fun MiniPlayer(
@@ -133,7 +134,7 @@ fun MiniPlayer(
             .clickable(onClick = onOpen)
             .drawBehind {
                 if (!transparentBackground()) {
-                    drawRect(Color(0xFF111914))
+                    drawRect(MuifyColors.FlatHeavyFill)
                     drawRect(Color.White.copy(alpha = 0.08f), size = size.copy(height = 1.dp.toPx()))
                 }
             }
@@ -438,8 +439,8 @@ fun ExpandedPlayer(
                 }
                 .drawBehind {
                     val p = expandProgress().coerceIn(0f, 1f)
-                    val topBg = lerpColor(Color(0xFF111914), Color(0xFF0B351D), p)
-                    val bottomBg = lerpColor(Color(0xFF111914), playerBackground, p)
+                    val topBg = lerpColor(MuifyColors.FlatHeavyFill, MuifyColors.ExpandedPlayerTop, p)
+                    val bottomBg = lerpColor(MuifyColors.FlatHeavyFill, playerBackground, p)
                     drawRect(Brush.verticalGradient(listOf(topBg, bottomBg)))
                 }
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -483,7 +484,7 @@ fun ExpandedPlayer(
                                 .align(Alignment.CenterStart)
                                 .size(46.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF132219).copy(alpha = 0.65f))
+                                .background(MuifyColors.OutlinedHeaderButton)
                                 .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                                 .clickable(onClick = dismissSmoothly),
                             contentAlignment = Alignment.Center
@@ -514,7 +515,7 @@ fun ExpandedPlayer(
                                 Modifier
                                     .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF132219).copy(alpha = 0.65f))
+                                    .background(MuifyColors.OutlinedHeaderButton)
                                     .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                                     .clickable { menuOpen = true },
                                 contentAlignment = Alignment.Center
@@ -527,7 +528,7 @@ fun ExpandedPlayer(
                                 )
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                                containerColor = Color(0xFF121C16)) {
+                                containerColor = MuifyColors.OverflowMenu) {
                                 DropdownMenuItem(
                                     text = { Text(saveLabel, color = playerText) },
                                     onClick = { menuOpen = false; onSave() },
@@ -579,7 +580,7 @@ fun ExpandedPlayer(
                             Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF181E1A))
+                                .background(MuifyColors.FavouriteCircle)
                                 .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
                                 .clickable(enabled = !state.favouriteBusy, onClick = onFavourite),
                             contentAlignment = Alignment.Center
@@ -738,7 +739,7 @@ private fun PlayerBottomCard(
 ) {
     Column(
         modifier.fillMaxWidth()
-            .background(Color(0xFF040A07))
+            .background(MuifyColors.UpNextSurface)
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         Column(grabModifier.fillMaxWidth()) {
@@ -893,7 +894,7 @@ private fun PlayerCircleTransportButton(icon: ImageVector, label: String, onClic
         Modifier
             .size(52.dp)
             .clip(CircleShape)
-            .background(Color(0xFF161C18))
+            .background(MuifyColors.TransportCircle)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

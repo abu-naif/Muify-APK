@@ -33,13 +33,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
+import com.example.muify.ui.theme.MuifyColors
 import coil.compose.AsyncImage
 
-private val paper = Color(0xFFFFFFFF)
-private val mist = Color(0xFFCECECE)
-private val pink = Color(0xFF1ED760)
-private val card = Color(0xFF101814)
-private val raised = Color(0xFF16221B)
+private val paper = MuifyColors.Foreground
+private val mist = MuifyColors.Muted
+private val pink = MuifyColors.Accent
+private val card = MuifyColors.Surface
+private val raised = MuifyColors.Placeholder
 
 @Composable
 fun LibraryScreen(
