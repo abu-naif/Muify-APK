@@ -6,7 +6,7 @@ import java.io.File
 import coil.disk.DiskCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import coil.ImageLoader
 import coil.memory.MemoryCache
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -21,8 +21,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlin.coroutines.resumeWithException
 
-private const val SERVER = "https://muify.darpannest.online"
-private val serverUrl = SERVER.toHttpUrl()
 
 data class HomeTrack(
     val id: String, val title: String, val artist: String,
@@ -103,7 +101,7 @@ class HomeRepository(context: Context? = null) {
             if (restored) return
             restored = true
             val cookie = sessionPreferences?.getString("cookie", null)
-                ?.let { Cookie.parse(serverUrl, it) }
+                ?.let { raw -> ServerConfig.baseUrl()?.let { Cookie.parse(it, raw) } }
             if (cookie != null) {
                 if (cookie.expiresAt > System.currentTimeMillis()) stored = listOf(cookie)
                 else sessionPreferences?.edit()?.remove("cookie")?.apply()
@@ -165,7 +163,8 @@ class HomeRepository(context: Context? = null) {
     /** True when a session cookie is already stored. Used before the first frame so a signed-out launch does not paint Home. */
     fun hasSession(): Boolean {
         val raw = sessionPreferences?.getString("cookie", null) ?: return false
-        val cookie = Cookie.parse(serverUrl, raw) ?: return false
+        val base = ServerConfig.baseUrl() ?: return false
+        val cookie = Cookie.parse(base, raw) ?: return false
         if (cookie.name != "senak_session" || cookie.expiresAt <= System.currentTimeMillis()) {
             sessionPreferences?.edit()?.remove("cookie")?.apply()
             return false
@@ -174,7 +173,8 @@ class HomeRepository(context: Context? = null) {
     }
 
     private suspend fun request(path: String, body: JsonObject? = null, method: String = "POST"): JsonObject {
-        val builder = Request.Builder().url(SERVER + path)
+        val base = ServerConfig.baseUrl() ?: throw NoServerException()
+        val builder = Request.Builder().url(base.toString().trimEnd('/') + path)
         if (body != null) {
             val encoded = body.toString().toRequestBody("application/json".toMediaType())
             if (method == "PATCH") builder.patch(encoded) else builder.post(encoded)
@@ -562,13 +562,26 @@ class HomeRepository(context: Context? = null) {
         clearSavedPlayback()
     }
 
+    /**
+     * Forgets everything tied to the previous server: its session cookie, cached home, library,
+     * recommendations, search caches and the saved player queue. Called when the address changes.
+     */
+    fun forgetServerData() {
+        clearSession()
+        clearCachedHome()
+        clearCachedRecommendations()
+        clearCachedLibrary()
+        clearSavedPlayback()
+        synchronized(cacheLock) { popularCacheFile?.delete() }
+    }
+
     private fun clearSavedPlayback() {
         homeCacheFile?.parentFile?.let { File(it, PlaybackStore.FILE_NAME).delete() }
     }
 
-    fun serverOrigin(): String = SERVER
+    fun serverOrigin(): String = (ServerConfig.baseUrl() ?: throw NoServerException()).toString().trimEnd('/')
 
-    fun streamUrl(id: String): String = serverUrl.newBuilder()
+    fun streamUrl(id: String): String = (ServerConfig.baseUrl() ?: throw NoServerException()).newBuilder()
         .addPathSegment("api").addPathSegment("stream").addPathSegment(id).build().toString()
 
     suspend fun track(id: String): HomeTrack = withContext(Dispatchers.Default) {
@@ -725,7 +738,7 @@ class HomeRepository(context: Context? = null) {
 
     private fun artwork(value: String?): String? =
         value?.takeIf { it.isNotBlank() }?.let { clientUrl ->
-            serverUrl.resolve(clientUrl)?.toString()
+            ServerConfig.baseUrl()?.resolve(clientUrl)?.toString() ?: clientUrl.toHttpUrlOrNull()?.toString()
         }
 }
 

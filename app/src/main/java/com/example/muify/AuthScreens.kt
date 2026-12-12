@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
@@ -42,14 +43,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.time.Duration.Companion.seconds
+import com.example.muify.ui.theme.MuifyColors
 import kotlinx.coroutines.delay
 
-private val paper = Color(0xFFF7F2F6)
-private val mist = Color(0xFFA898A8)
-private val gold = Color(0xFFFF6B9D)
-private val accent = Color(0xFFFF2D78)
-private val inkText = Color.White
-private val card = Color(0xFF1C121C)
+private val paper = MuifyColors.Foreground
+private val mist = MuifyColors.Muted
+private val gold = MuifyColors.Accent
+private val accent = MuifyColors.Accent
+private val inkText = MuifyColors.OnAccent
+private val card = MuifyColors.Surface
 private val fieldFill = Color.Black.copy(alpha = 0.25f)
 private val hairline = Color.White.copy(alpha = 0.10f)
 
@@ -62,34 +64,51 @@ fun SignedOutScreens(
     onShowSignup: () -> Unit,
     onSignIn: (String, String, String) -> Unit,
     onSignUp: (String, String, String, String, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverLabel: String = "",
+    onServerSettings: () -> Unit = {}
 ) {
-    if (screen == "welcome") {
-        WelcomeScreen(onShowLogin, onShowSignup, modifier)
-    } else {
-        AuthCard(
-            signup = screen == "signup",
-            busy = busy,
-            error = error,
-            onSubmitLogin = onSignIn,
-            onSubmitSignup = onSignUp,
-            onShowLogin = onShowLogin,
-            onShowSignup = onShowSignup,
-            modifier = modifier
-        )
+    Box(modifier) {
+        if (screen == "welcome") {
+            WelcomeScreen(onShowLogin, onShowSignup, Modifier.fillMaxSize())
+        } else {
+            AuthCard(
+                signup = screen == "signup",
+                busy = busy,
+                error = error,
+                onSubmitLogin = onSignIn,
+                onSubmitSignup = onSignUp,
+                onShowLogin = onShowLogin,
+                onShowSignup = onShowSignup,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        // Server address shortcut: the only way to fix a wrong address before signing in.
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp)
+                .clip(RoundedCornerShape(20.dp)).clickable(enabled = !busy, onClick = onServerSettings)
+                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (serverLabel.isNotBlank()) {
+                Text(serverLabel, color = mist, fontSize = 12.sp, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Icon(Icons.Outlined.Settings, contentDescription = "Server settings", tint = paper, modifier = Modifier.size(24.dp))
+        }
     }
 }
 
 @Composable
 private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(pageCount = { welcomePages.size })
-    Box(modifier.fillMaxSize().background(Color(0xFF262227))) {
+    Box(modifier.fillMaxSize().background(MuifyColors.Background)) {
         Canvas(Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
-                    listOf(Color(0xFF423940), Color.Transparent),
+                    listOf(MuifyColors.WelcomeRadialStart, MuifyColors.WelcomeRadialMid, Color.Transparent),
                     center = Offset(size.width * 0.2f, 0f),
-                    radius = size.height * 0.58f
+                    radius = size.height * 0.62f
                 )
             )
         }
@@ -122,12 +141,12 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: 
             Spacer(Modifier.height(18.dp))
             Row(
                 Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFFF3DCE4))
+                    .background(accent)
                     .clickable(onClick = onCreate),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Get Started", color = Color(0xFF38232D), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("Get Started", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
             Spacer(Modifier.height(12.dp))
             Box(
@@ -175,7 +194,7 @@ private fun WelcomeWave(modifier: Modifier = Modifier) {
         drawPath(
             ribbon,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFFF2D78), Color(0xFFFF5C93), Color(0x33FF2D78)),
+                colors = listOf(MuifyColors.Accent, MuifyColors.Accent.copy(alpha = 0.85f), MuifyColors.Accent.copy(alpha = 0.20f)),
                 start = Offset(0f, h * 0.08f),
                 end = Offset(w, h * 0.42f)
             )
@@ -189,7 +208,7 @@ private fun WelcomeWave(modifier: Modifier = Modifier) {
         drawPath(
             glow,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0x66FF2D78), Color(0x00FF2D78)),
+                colors = listOf(MuifyColors.Accent.copy(alpha = 0.40f), MuifyColors.Accent.copy(alpha = 0f)),
                 start = Offset(0f, h * 0.26f),
                 end = Offset(w * 0.8f, h * 0.52f)
             )
@@ -333,7 +352,7 @@ fun SubscriptionGate(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(32.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF38253E), Color(0xFF210F20))))
+                .background(Brush.linearGradient(listOf(MuifyColors.TopWashTop, MuifyColors.TopWashLow)))
                 .border(1.dp, gold.copy(alpha = 0.15f), RoundedCornerShape(32.dp))
                 .padding(24.dp)
         ) {

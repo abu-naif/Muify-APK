@@ -7,12 +7,13 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.*
 import okhttp3.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
-internal class HybridPlaybackApi(private val origin: HttpUrl, authenticatedClient: OkHttpClient) {
-    constructor(repository: HomeRepository) : this(repository.streamUrl("origin").toHttpUrl(), repository.client)
+internal class HybridPlaybackApi(private val originProvider: () -> HttpUrl?, authenticatedClient: OkHttpClient) {
+    constructor(origin: HttpUrl, authenticatedClient: OkHttpClient) : this({ origin }, authenticatedClient)
+    // Read on every call: the user can change the server while the playback service is running.
+    constructor(repository: HomeRepository) : this({ ServerConfig.baseUrl() }, repository.client)
 
     private val client = authenticatedClient.newBuilder().followRedirects(false)
         .followSslRedirects(false).build()
@@ -58,6 +59,7 @@ internal class HybridPlaybackApi(private val origin: HttpUrl, authenticatedClien
     }
 
     private fun serverUrl(path: String): HttpUrl {
+        val origin = originProvider() ?: throw NoServerException()
         val url = origin.resolve(path) ?: throw IOException("Invalid hybrid endpoint")
         if (url.host != origin.host || url.port != origin.port || url.scheme != origin.scheme) {
             throw IOException("Unexpected hybrid endpoint origin")

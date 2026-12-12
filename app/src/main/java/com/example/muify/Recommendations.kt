@@ -197,6 +197,8 @@ internal class RecommendationController(
 
     private fun beginFill(): Job? {
         if (applying || restoring) return null
+        // Up-next suggestions are ranked by the server; without one the queue plays what was chosen.
+        if (!ServerConfig.current().connected) return null
         if (player.repeatMode == Player.REPEAT_MODE_ONE) return null
         if (!player.playWhenReady && player.playbackState != Player.STATE_ENDED) return null
         val seed = player.currentMediaItem?.takeIf { it.isMuifyTrack() } ?: return null

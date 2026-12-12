@@ -1,8 +1,20 @@
 package com.example.muify
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -10,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Close
@@ -26,7 +39,9 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,12 +67,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.muify.ui.theme.MuifyColors
 import androidx.compose.ui.unit.sp
 
-private val browseText = Color(0xFFF7F2F6)
-private val browseMuted = Color(0xFFA898A8)
-private val browseAccent = Color(0xFFFF2D78)
-private val browseSurface = Color(0xFF1C121C)
+private val browseText = MuifyColors.Foreground
+private val browseMuted = MuifyColors.Muted
+private val browseAccent = MuifyColors.Accent
+private val browseSurface = MuifyColors.Surface
 
 @Composable
 private fun CategoryButton(label: String, selected: Boolean, modifier: Modifier, icon: String? = null, onClick: () -> Unit) {
@@ -146,12 +163,12 @@ fun DownloadsScreen(
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     filters.forEach { label ->
                         val selected = filter == label
-                        val shape = RoundedCornerShape(18.dp)
+                        val shape = RoundedCornerShape(8.dp)
                         Box(
-                            Modifier.then(if (selected) Modifier.background(Color.White.copy(alpha = 0.16f), shape) else Modifier.muifyGlass(shape))
+                            Modifier.then(if (selected) Modifier.clip(shape).background(Color.White) else Modifier.muifyGlass(shape))
                                 .clickable { filter = label }
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) { Text(label, color = browseText, fontSize = 13.sp) }
+                        ) { Text(label, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
                     }
                 }
             }
@@ -217,7 +234,8 @@ fun SearchScreen(
     onOpenLibrary: (String) -> Unit = {},
     initialQuery: String = "",
     onInitialQueryConsumed: () -> Unit = {},
-    onBindBack: ((() -> Boolean)?) -> Unit = {}
+    onBindBack: ((() -> Boolean)?) -> Unit = {},
+    listState: LazyListState = rememberLazyListState()
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val popular by model.popular.collectAsStateWithLifecycle()
@@ -288,6 +306,7 @@ fun SearchScreen(
         runCatching { MuifyBackend.repository.writeCachedSearchedSongs(tracks) }
     }
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(openKeyboard) }
     LaunchedEffect(openKeyboard) {
         if (!openKeyboard) return@LaunchedEffect
@@ -310,6 +329,7 @@ fun SearchScreen(
             }
             focused -> {
                 focused = false
+                focusManager.clearFocus()
                 keyboard?.hide()
                 true
             }
@@ -322,26 +342,56 @@ fun SearchScreen(
     }
     Box(modifier) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = LocalShellClearance.current)) {
-        if (!atTop) {
-            Header(
-                initial = profileInitial,
-                onProfile = onProfile,
-                premium = premium,
-                onHome = onHome,
-                showSearchIcon = false,
-                linkLabel = "History",
-                onLink = onHistory
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Search", color = browseText, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(16.dp))
+        AnimatedVisibility(
+            visible = !atTop,
+            enter = expandVertically(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top
+            ) + fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)),
+            exit = shrinkVertically(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing))
+        ) {
+            Column {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text(
+                        "Search",
+                        color = browseText,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
         }
         SearchField(
             query, { query = it }, keyboard, Modifier.fillMaxWidth(),
-            onFocused = { focused = it }, focusRequester = focusRequester
+            onFocused = { isNowFocused ->
+                if (isNowFocused) focused = true
+            },
+            focusRequester = focusRequester
         )
         Spacer(Modifier.height(12.dp))
-        if (!atTop) {
+        AnimatedContent(
+            targetState = atTop,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                    slideInVertically(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        initialOffsetY = { if (targetState) it / 16 else -it / 16 }
+                    ))
+                    .togetherWith(fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing)))
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "searchBodyTransition"
+        ) { searching ->
+        if (!searching) {
             SearchDiscover(
                 onQuery = { query = it },
                 onOpenCategory = { category = it },
@@ -352,9 +402,11 @@ fun SearchScreen(
                 },
                 popular = popular,
                 loader = loader,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                listState = listState,
+                modifier = Modifier.fillMaxSize()
             )
         } else {
+            Column(Modifier.fillMaxSize()) {
             SearchResultHeader(category) { category = it }
             if (query.isBlank()) {
                 if (rememberedSongs.isEmpty()) {
@@ -362,6 +414,7 @@ fun SearchScreen(
                 } else {
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(),
+                        state = listState,
                         contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -383,6 +436,7 @@ fun SearchScreen(
                 SearchPlaceholder()
             } else LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
+                state = listState,
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
@@ -484,6 +538,8 @@ fun SearchScreen(
                 }
             }
             }
+            }
+        }
         }
         }
     }
@@ -499,6 +555,7 @@ private fun SearchSectionTitle(title: String, action: String? = null, onAction: 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchDiscover(
     onQuery: (String) -> Unit,
@@ -507,24 +564,93 @@ private fun SearchDiscover(
     onClearRecent: () -> Unit,
     popular: List<HomeTrack>,
     loader: ImageLoader,
+    listState: LazyListState,
     modifier: Modifier = Modifier
 ) {
-    val picks = popular.take(6)
+    val discoverChips = remember {
+        listOf("Reggae", "Pop", "Jazz", "Peaceful", "Soothing", "Soft", "Hip Hop")
+    }
+    val browseCards = remember {
+        listOf(
+            BrowseAllCard("Live Events", R.drawable.browse_live_events, isNew = true),
+            BrowseAllCard("Desi", R.drawable.browse_desi),
+            BrowseAllCard("Love", R.drawable.browse_love),
+            BrowseAllCard("Instrumental", R.drawable.browse_instrumental),
+            BrowseAllCard("Acoustic", R.drawable.browse_acoustic),
+            BrowseAllCard("Chill", R.drawable.browse_chill),
+            BrowseAllCard("Hip Hop", R.drawable.browse_hiphop),
+            BrowseAllCard("Workout", R.drawable.browse_workout)
+        )
+    }
     LazyColumn(
         modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        state = listState,
+        contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        item(key = "categories") {
-            Text("Browse by Category", color = browseText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            SearchCategoryRow(onOpenCategory)
+        item(key = "discover-new") {
+            Text(
+                "Discover Something New",
+                color = browseText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(14.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                discoverChips.forEach { chip ->
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.09f))
+                            .clickable { onQuery(chip) }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            chip,
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "browse-all") {
+            Text(
+                "Browse all",
+                color = browseText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                browseCards.chunked(2).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        row.forEach { card ->
+                            BrowseAllTile(
+                                card = card,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onQuery(card.title) }
+                            )
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
         }
         if (recent.isNotEmpty()) {
             item(key = "recent") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Recent Searches", color = browseText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        "Recent Searches", color = browseText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
                     Text("Clear", color = browseMuted, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onClearRecent))
@@ -550,22 +676,72 @@ private fun SearchDiscover(
                 }
             }
         }
-        if (picks.isNotEmpty()) {
-            item(key = "popular") {
-                Text("Popular Searches", color = browseText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                picks.forEach { track ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onQuery(track.title) }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(track.title, color = browseText, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = browseMuted, modifier = Modifier.size(16.dp))
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
-                }
+    }
+}
+
+private data class BrowseAllCard(
+    val title: String,
+    val drawableRes: Int,
+    val isNew: Boolean = false
+)
+
+@Composable
+private fun BrowseAllTile(
+    card: BrowseAllCard,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier
+            .height(118.dp)
+            .clip(shape)
+            .background(MuifyColors.Surface)
+            .clickable(onClick = onClick)
+    ) {
+        Image(
+            painter = painterResource(card.drawableRes),
+            contentDescription = card.title,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.0f to Color.Black.copy(alpha = 0.08f),
+                    0.50f to Color.Black.copy(alpha = 0.22f),
+                    1.0f to Color.Black.copy(alpha = 0.78f)
+                )
+            )
+        )
+        if (card.isNew) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    "New",
+                    color = Color.Black,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
+        Text(
+            card.title,
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        )
     }
 }
 
@@ -577,13 +753,12 @@ private fun SearchResultHeader(
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("All", "Songs", "Albums", "Artists", "Playlists").forEach { label ->
             val selected = category == label
-            val shape = RoundedCornerShape(18.dp)
             Box(
-                Modifier.then(if (selected) Modifier.background(Color.White.copy(alpha = 0.16f), shape) else Modifier.muifyGlass(shape))
+                Modifier.then(if (selected) Modifier.clip(CircleShape).background(browseAccent) else Modifier.muifyGlass(CircleShape))
                     .clickable { onCategory(label) }
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text(label, color = browseText, fontSize = 14.sp)
+                Text(label, color = if (selected) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -603,10 +778,17 @@ private fun SearchField(
         onValueChange = { onQuery(it.take(200)) },
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { onFocused(it.isFocused) },
+            .onFocusChanged { onFocused(it.hasFocus) },
         singleLine = true,
-        placeholder = { Text("Search for songs, artists, albums...", fontSize = 15.sp) },
-        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = browseMuted) },
+        placeholder = { Text("What do you want to listen to?", fontSize = 15.sp) },
+        leadingIcon = {
+            Icon(
+                Icons.Outlined.Search,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.padding(start = 6.dp).size(22.dp)
+            )
+        },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQuery("") }) {
@@ -616,14 +798,14 @@ private fun SearchField(
         },
         shape = CircleShape,
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Color.White.copy(alpha = 0.16f),
-            unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-            focusedContainerColor = Color(0xFF242126),
-            unfocusedContainerColor = Color(0xFF242126),
+            focusedBorderColor = Color.White.copy(alpha = 0.14f),
+            unfocusedBorderColor = Color.Transparent,
+            focusedContainerColor = Color.White.copy(alpha = 0.12f),
+            unfocusedContainerColor = Color.White.copy(alpha = 0.10f),
             focusedTextColor = browseText,
             unfocusedTextColor = browseText,
-            focusedPlaceholderColor = browseMuted,
-            unfocusedPlaceholderColor = browseMuted,
+            focusedPlaceholderColor = Color.White.copy(alpha = 0.85f),
+            unfocusedPlaceholderColor = Color.White.copy(alpha = 0.85f),
             cursorColor = browseAccent
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -662,7 +844,7 @@ private fun PopularSearchCard(
     Box(
         modifier.height(112.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF3A1848), Color(0xFF8E2A62))))
+            .background(Brush.horizontalGradient(listOf(MuifyColors.TopWashTop, MuifyColors.HeroCard)))
             .clickable(onClick = onClick)
     ) {
         if (!track.artworkUrl.isNullOrBlank()) {
@@ -676,7 +858,7 @@ private fun PopularSearchCard(
         }
         Box(
             Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(listOf(Color(0xCC140810), Color(0x66140810)))
+                Brush.horizontalGradient(listOf(MuifyColors.Background.copy(alpha = 0.80f), MuifyColors.Background.copy(alpha = 0.40f)))
             )
         )
         Column(
@@ -716,7 +898,7 @@ private fun SearchTopResult(
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1524))) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(MuifyColors.Placeholder)) {
                 AsyncImage(song.artwork, contentDescription = song.title, imageLoader = loader,
                     modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             }
@@ -758,7 +940,7 @@ private fun SearchPlaceholder() {
         repeat(4) { index ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A1524))
+                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MuifyColors.Placeholder)
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -766,13 +948,13 @@ private fun SearchPlaceholder() {
                         Modifier.fillMaxWidth(if (index % 2 == 0) 0.72f else 0.56f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF2A1524))
+                            .background(MuifyColors.Placeholder)
                     )
                     Box(
                         Modifier.fillMaxWidth(0.34f)
                             .height(10.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF3A2434))
+                            .background(MuifyColors.HeroCard)
                     )
                 }
             }
@@ -861,7 +1043,7 @@ private fun SearchResultRow(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(48.dp).clip(artShape).background(Color(0xFF2A1524))) {
+        Box(Modifier.size(48.dp).clip(artShape).background(MuifyColors.Placeholder)) {
             AsyncImage(artwork, null, imageLoader = loader, modifier = Modifier.fillMaxSize(),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }
@@ -887,7 +1069,7 @@ private fun SearchResultRow(
 @Composable
 private fun SongSummary(song: Song) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).background(Color(0xFF2A1524), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(MuifyColors.Placeholder, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
             Text("♪", color = browseAccent, fontSize = 26.sp)
         }
         Spacer(Modifier.width(12.dp))

@@ -40,6 +40,14 @@ internal object PlaybackTerminal {
         val stamp = String.format(Locale.US, "%.3f", ms)
         mutableTrace.value = current.copy(lines = current.lines.takeLast(119) + "[+$stamp s] $message")
     }
+
+    @Synchronized fun note(message: String) {
+        val current = mutableTrace.value
+        if (current.id == 0L) return
+        val ms = (System.nanoTime() - started).coerceAtLeast(0) / 1_000_000_000.0
+        val stamp = String.format(Locale.US, "%.3f", ms)
+        mutableTrace.value = current.copy(lines = current.lines.takeLast(119) + "[+$stamp s] $message")
+    }
 }
 
 @Composable

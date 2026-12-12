@@ -1,276 +1,256 @@
 # Muify Android UI technical specification
 
-This document describes the **live** Jetpack Compose UI in `app/src/main/java/com/example/muify` as of the current source. Sizes, colors, copy, and behavior are taken directly from the composables, not from mockups.
+This document describes the **live** Jetpack Compose UI in `app/src/main/java/com/example/muify` on `main`. Sizes, colors, copy, transitions, and behavior are taken directly from the composables, not from mockups.
 
-There is no shared design-token file yet—each screen declares its own private `Color` constants. `MaterialTheme` uses the default Material 3 theme with no custom typography or color scheme (system sans-serif font).
+All screens consume centralized color tokens from [`MuifyColors`](../app/src/main/java/com/example/muify/ui/theme/MuifyColors.kt) following the **Custom Mix (Deep Punchy OLED Dark + Magenta-Plum Wash + Electric Pink Accent)** system (`#000000`, `#47122D`, `#FF2E93`, `#CECECE`, `#FFFFFF`). `MaterialTheme` uses the default Material 3 theme with system sans-serif typography.
 
 ## Window chrome, splash, and insets
 
-- **Theme (`res/values/themes.xml`)**: `Theme.Muify` (`android:style/Theme.Material.NoActionBar`), window/status/navigation bar `#171619`, light status/nav icons off, contrast enforcement off.
-- **Splash (`res/values/splash.xml`)**: `Theme.Muify.Starting` (`androidx.core:core-splashscreen:1.0.1`), `#171619` background, `@drawable/muify_mark` animated icon, transitions to `Theme.Muify`.
-- **Edge-to-edge (`MainActivity.kt`)**: Calls `enableEdgeToEdge` with `SystemBarStyle.dark(0xFF171619)`.
-- **Single inset + floating dock model**:
-  - Root `MuifyApp` applies `statusBarsPadding()` and horizontal `WindowInsets.safeDrawing`.
-  - The floating bottom dock (`MiniPlayer` + `BottomNavigation`) is aligned `BottomCenter` with `navigationBarsPadding()`. Its measured height is published through `LocalShellClearance`, and scrollable screens pad their bottom by `LocalShellClearance.current` so content scrolls smoothly behind the frosted glass dock.
-  - `ExpandedPlayer` is a full-screen `Dialog` (`usePlatformDefaultWidth = false`, `decorFitsSystemWindows = false`) that applies its own `WindowInsets.safeDrawing`.
+- **Theme (`res/values/themes.xml`)**: `Theme.Muify` (`android:style/Theme.Material.NoActionBar`), window background `#000000`, navigation bar `#0B0810`, light status/nav icons off, contrast enforcement off.
+- **Splash (`res/values/splash.xml`)**: `Theme.Muify.Starting` (`androidx.core:core-splashscreen:1.0.1`), `#000000` background, `#000000` status bar, `#0B0810` nav bar, `@drawable/muify_mark` animated icon, transitions to `Theme.Muify`.
+- **Edge-to-edge (`MainActivity.kt`)**: Calls `enableEdgeToEdge` with `SystemBarStyle.dark(Color.TRANSPARENT)` for the status bar and `SystemBarStyle.dark(0xFF0B0810)` for the navigation bar.
+- **Single inset + docked bottom shell model**:
+  - Root `MuifyApp` draws `muifyTopWashBackground(...)` behind the entire viewport, then applies `statusBarsPadding()` and horizontal `WindowInsets.safeDrawing` to the content layer.
+  - `MiniPlayer` and `BottomNavigation` are **full-width docked bars** aligned to `BottomCenter`. Their combined measured height is published through `LocalShellClearance`, and scrollable screens pad their bottom by `LocalShellClearance.current`.
+  - `ExpandedPlayer` and `MorphingPlayerArtwork` are **pre-composed in the root overlay** (not a separate `Dialog`) and positioned off-screen (`translationY = 10000f, alpha = 0f`) when collapsed so they intercept zero touches and open with zero frame-1 mount hitch. `ExpandedPlayer` extends edge-to-edge behind the status bar and applies `statusBarsPadding()` to its floating header and `navigationBarsPadding()` to its bottom controls / Up Next sheet.
 
 ---
 
-## 1. Color palette & glass surface
+## 1. Color palette, ambient top wash & flat surfaces (`ui/theme/MuifyColors.kt`)
 
-| Role | Hex / Value | Where it is used |
-|------|-------------|------------------|
-| App background / window | `#171619` | `Background` in `MainActivity`, `Theme.Muify`, `Theme.Muify.Starting` |
-| Player / account dark base | `#0B0610` | `playerBackground`, `ink` in `AccountScreens` |
-| Player top wash | `#07040C` | Expanded player vertical gradient start → `#0B0610` |
-| Welcome background | `#262227` with `#423940` radial glow | `WelcomeScreen` |
-| Surface / card | `#1C121C` | `Surface`, Home `HomePanel`, Auth card, Account/Settings/History cards |
-| Raised placeholder / art fallback | `#2A1524` | Home/library/history art fallback, search skeletons |
-| Search field fill | `#242126` | `SearchField` container, light glass fallback |
-| Heavy glass fallback | `#1A171C` | `muifyGlass(heavy = true)` fallback |
-| Foreground text | `#F7F2F6` | `Foreground`, `paper`, `playerText`, `browseText` |
-| Muted text | `#A898A8` | `Muted`, `mist`, `playerMuted`, `browseMuted` |
-| Subtle link / ellipsis | `#C8BDC4` | Header text links (`History`/`Search`), Up Next `⋯` |
-| Primary accent | `#FF2D78` | `Accent`, `pink`, `playerAccent`, `browseAccent`, `accent` |
-| Header premium avatar fill | `#FF4284` (with `#201019` text) | `Header` profile circle |
-| Mini player heart (liked) | `#FF6198` | `MiniPlayer` favourite icon |
-| Soft pink (errors, links, badge) | `#FF6B9D` | `gold` in Auth/Account, status text, `PremiumBadge` |
-| Nav selected tint | `#FFB4D0` | Selected tab icon/label in `BottomNavigation` (unselected: `#FFFFFF`) |
-| Recommended hero card | `#452132` (artist/time `#D4A8B6`) | `RecommendedCard` |
-| Profile stat tiles | `#3A2A32` (Songs, Plays), `#24383A` (Likes) | `ProfilePage` |
-| Welcome primary CTA | `#F3DCE4` fill / `#38232D` text | `Get Started` button |
-| Expanded Play/Pause CTA | `#FFFAF4` → `#E8DFDA` gradient / `#221C20` icon | `PlayPauseButton` (`72.dp`) |
-| Mini / Swiped Play/Pause CTA | `#FFFFFF` fill / `#221C20` icon | `PlayPauseButton` (`40.dp`, `light = true`) |
-| Player sheet segmented bar | `#191619` track, `#494247` selected tab | `PlayerBottomCard` |
-| Player sheet grab handle | `#827981` | `PlayerBottomCard` (`32×3.dp`) |
-| Overflow menu | `#24141F` | Expanded player `More` dropdown |
-| Membership gate card | `#38253E` → `#210F20` | `SubscriptionGate` |
-| Disabled Save button | `#2A2430` | `SettingsPage` Save button |
-| Bell unread dot (fallback) | `#FF3B5C` | `Header` bell icon (when `onBell` is used without `linkLabel`) |
-| Hairlines / dividers | White `8–16%` | List dividers, field borders |
+| Role | Token | Hex / Value | Where it is used |
+|------|-------|-------------|------------------|
+| Base app / player canvas | `BaseCanvas` / `Background` | `#000000` | Root canvas, Library, Jamming, Downloads, `Theme.Muify` |
+| Bottom navigation bar | `BottomNavBar` / `BottomNav` | `#0B0810` | `BottomNavigation`, system `navigationBarColor` |
+| Mini player default surface | `MiniPlayerSurface` / `FlatHeavyFill` | `#140F1A` | `MiniPlayer` fallback before artwork color extraction |
+| Surface / card | `CardSurface` / `Surface` | `#120E18` | Home category chips, `HomePanel`, Library card rows, Auth card, Account/Settings/History cards, overflow menus |
+| Raised placeholder / art fallback | `PlaceholderSurface` / `Placeholder` | `#1B1524` | Artwork fallbacks, search skeletons, Library icon badges, Profile stat tiles |
+| Hero card fallback | `HeroCardSurface` / `HeroCard` | `#1E1122` | `RecommendedCard` (`FOR YOU` hero banner fallback) |
+| Up Next default surface | `UpNextSurface` | `#06040A` | `PlayerBottomCard` fallback before artwork color extraction |
+| Top ambient wash peak | `TopColor` | `#47122D` | Top-left radial glow peak, Welcome radial glow |
+| Top wash vertical stops | `TopWashGradientStops` | `#3A0E26` → `#210819` → `#0D040D` → `Transparent` | Scroll-linked ambient wash on Home, Search, and Album Detail |
+| Primary accent | `Accent` | `#FF2E93` | Active nav tab, `FOR YOU` label, Play CTA pills, liked heart, active chips, category chip icons, Album Play CTA |
+| Text / icons on accent | `OnAccent` | `#000000` | Primary buttons (`Play`, `Get Started`, `Sign in`, `Save`, Album Play), active pills, premium avatar initial |
+| Primary foreground text | `Foreground` | `#FFFFFF` | Titles, labels, active icons |
+| Secondary / muted text | `Muted` | `#CECECE` | Subtitles, metadata, inactive nav icons (`72%` alpha) |
+| Flat chip surface (`muifyGlass`) | `FlatChipFill` | `#120E18` (`84%` alpha) + white `11%` `1.dp` border | Filter chips, ProfileMenu, Log In pill |
+| Search pill field fill | — | White `10%` unfocused / `12%` focused | `SearchField` (`CircleShape`, borderless unfocused, white `14%` focused) |
+| Discover tag chips | — | White `9%` | `"Discover Something New"` wrapped pills on Search |
+| Hairlines / dividers | — | White `8–14%` | List dividers, docked bar top hairlines, subtle borders |
 
-### Real-time frosted glass (`Modifier.muifyGlass`)
-Defined in `MainActivity.kt` using `io.github.kyant0:backdrop:1.0.0`:
-- Captures the underlying page via `rememberLayerBackdrop()` + `.layerBackdrop(...)` (provided via `LocalMuifyBackdrop`).
-- Guarded by `LocalBackdropCapture`: glass composables inside the captured subtree render their solid fallback (`#242126` or `#1A171C`) so the layer never draws into itself.
-- **Regular (`heavy = false`)**: `2.dp` blur, `#161218` at `26%` alpha, `1.dp` white `25%` border, `1.dp` white `34%` highlight, and a subtle diagonal white specular sheen (`12%` → `2.5%` → transparent → `5.5%`). Used by Home fake search bar, Quick Explore pills, Library chips, Search/Downloads filter pills, ProfileMenu, Log In button, and the Expanded Player Up Next sheet.
-- **Heavy (`heavy = true`)**: `16.dp` blur, `#161218` at `78%` alpha, fallback `#1A171C`. Used by `MiniPlayer` and `BottomNavigation`.
+### Scroll-linked ambient top wash with smooth tab transition (`Modifier.muifyTopWashBackground`)
+Defined in `MainActivity.kt`:
+- Draws solid `#000000` first, then (scaled by animated `topWashAlpha`, `360 ms` tween when switching between wash-enabled and dark-only tabs) translates the magenta-plum top wash upward by `-lastWashScrollPx`:
+  - Vertical gradient (`0..72%` viewport height): `#3A0E26 (86%) → #210819 (58%) → #0D040D (26%) → #0D040D (8%) → Transparent`.
+  - Overlaid top-left radial glow (`center = 18% width, 0`): `#47122D (36%) → #210819 (18%) → Transparent`.
+- **Where it appears**:
+  - **Home (`selectedTab == 0`)** and **Search (`selectedTab == 1`)**: driven by `homeListState` and `searchListState`, scrolling smoothly up into pure `#000000` OLED black as you scroll down.
+  - **Album Detail (`AlbumDetailPage`)**: shell wash fades out; `AlbumDetailPage` draws its own tighter scroll-linked wash (`52%` height, `1.35×` scroll fade) into `#000000`.
+  - **Library (`selectedTab == 2`)**, **Jamming (`selectedTab == 3`)**, and **Downloads**: **No top wash** — pure `#000000` dark background (fades smoothly in/out over `360 ms` when switching tabs).
 
 ---
 
 ## 2. Typography, marquee, and spacing
 
-No custom type scale—uses Material 3 default system font.
+Uses Material 3 default system sans-serif typography.
 
 | Use | Size / weight |
 |-----|---------------|
-| Screen titles (Search, Downloads, Settings, Account, History) | `32.sp` Bold or SemiBold |
+| Screen titles (Downloads, Settings, Account, History) | `32.sp` Bold or SemiBold |
 | Library / Profile / Recently Played titles | `28.sp` Bold or SemiBold |
-| Expanded player title | `26.sp` Bold |
-| Hero card / Swiped player bar title | `22.sp` Bold |
-| Section titles / Header wordmark | `20.sp` Bold |
-| Up Next heading | `18.sp` Bold |
-| Song row title | `15.sp` Regular/SemiBold/Bold |
-| Mini player title | `14.sp` Medium |
-| Song row subtitle / chip labels | `12–13.sp` muted |
-| Nav labels | `11.sp` SemiBold |
-| Eyebrow labels | `11.sp` Medium, `1.4–1.6.sp` tracking (`PLAYING FROM`, membership kicker) |
+| `FOR YOU` hero title / Album detail title | `26.sp` ExtraBold / Bold |
+| Expanded player title | `23.sp` Bold |
+| Home section titles (`Albums`, `Recently Played`, `Recommended`) / Swiped player bar title | `22.sp` Bold |
+| Header wordmark / Search title / Up Next heading | `20.sp` Bold |
+| Album card title / Song row title | `15.sp` Bold / Medium / Regular |
+| Mini player title / Expanded artist / Recent grid title / Category chip | `14.sp` Bold / Medium / Regular |
+| Song row subtitle / Album artist / Recent grid artist | `12–13.sp` `#CECECE` |
+| `FOR YOU` eyebrow / `PLAYING FROM` eyebrow | `11.sp` Bold / Medium, `1.2–1.4.sp` tracking |
+| Bottom nav labels | `10.sp` SemiBold (selected) / Normal |
 
-- **Horizontal page padding**: `18.dp` on Home, `16.dp` on Search/Library/Downloads/Account/Settings/Profile/History, `18.dp` on Expanded Player.
-- **Vertical rhythm**: `18.dp` between Home items and Downloads items, `22.dp` on Search Discover, `10.dp` on Library.
-- **Overflow & marquee**: Standard rows use `maxLines = 1, overflow = TextOverflow.Ellipsis`. Player titles/artists and `PLAYING FROM` source use `MarqueeText` (`MarqueeText.kt`, `basicMarquee`, `22.dp/s` velocity, `144.dp` loop spacing, continuous loop with `0ms` delay).
+- **Horizontal page padding**: `18.dp` on Home and Expanded Player controls, `16.dp` on Search/Library/Downloads/Album/Account/Settings/Profile/History.
+- **Overflow & marquee**: Standard rows use `maxLines = 1, overflow = TextOverflow.Ellipsis`. Player titles/artists and `PLAYING FROM` source use `MarqueeText` (`MarqueeText.kt`, `basicMarquee`, `22.dp/s`, `144.dp` spacing, continuous loop).
 
 ---
 
 ## 3. Header, logo, and profile menu
 
-- `MuifyLogo` draws `R.drawable.muify_mark` (used on splash/subscription gate; do not redraw as bars).
+- `MuifyLogo` draws `R.drawable.muify_mark` (`28.dp` beside `"Muify"` in `Header`, and on splash/subscription gate).
 - `Header` (`MainActivity.kt`, height `44.dp`):
-  - **Leading**: `"Muify"` text (`20.sp` Bold, `-0.4.sp` tracking, `#F7F2F6`). Clicking calls `onHome` (`openPlace(0, null)`).
-  - **Trailing action**: Live screens pass a `linkLabel` text button (`12.sp`, `#C8BDC4`):
-    - Home & Search: `"History"` → opens listening history (`accountPage = "history"`).
-    - Library, Downloads & Settings: `"Search"` → opens Search with keyboard focused (`openSearch`).
-    - *(Fallback branches for the bell icon with `#FF3B5C` dot and search icon remain in `Header` if `linkLabel` is omitted.)*
-  - **Profile avatar**: `30.dp` circle, fill `#FF4284` if `premium` else white `8%`, centered initial (`13.sp` Bold `#201019`). While signed in and user is still loading, `premium` defaults to `true` (`user?.isPremium() ?: true`) to avoid grey flash. **No PREMIUM pill in the header.**
-- `ProfileMenu` (`AccountScreens.kt`): `268.dp` wide, `muifyGlass(RoundedCornerShape(22.dp))`, `16.dp` padding, anchored `TopEnd` (`top = 44.dp, end = 12.dp`) over a full-screen dismiss layer. Shows display name, `@username`, `PremiumBadge` (if premium), divider, and rows: **Profile**, **Account & membership**, **Settings**, **Log out** (`#FF6B9D`, immediate logout).
+  - **Leading**: `28.dp` `MuifyLogo` + `8.dp` gap + `"Muify"` (`20.sp` Bold, `-0.4.sp` tracking, `#FFFFFF`). Tapping returns to Home (`openPlace(0, null)`).
+  - **Trailing action**:
+    - **Home**: Profile avatar only (`showSearchIcon = false`).
+    - **Library**: `40.dp` circular `Icons.Outlined.Search` icon beside the profile avatar (`showSearchIcon = true`, matching header style).
+    - **Downloads & Settings**: `"Search"` text link (`12.sp`, `#CECECE`).
+  - **Profile avatar**: `30.dp` circle, fill `MuifyColors.Accent` (`#FF2E93`) if `premium` else `MuifyColors.Placeholder`, centered initial (`13.sp` Bold `#000000` when premium, else `#FFFFFF`).
+- `ProfileMenu` (`AccountScreens.kt`): `228.dp` wide, solid opaque `#120E18` (`MuifyColors.OverflowMenu`) with `1.dp` white `12%` border, `RoundedCornerShape(18.dp)`, anchored `TopEnd` (`top = 58.dp, end = 16.dp`) cleanly below the profile avatar over a `45%` black dim scrim. Shows display name, `@username`, `PremiumBadge`, divider, and rows: **Profile**, **Account & membership**, **Settings**, **Log out** (accent).
 
 ---
 
-## 4. App shell & bottom navigation
+## 4. App shell, bottom navigation & player morph architecture
 
-`MuifyApp` (`MainActivity.kt`) layers:
-1. **Backdrop-captured content**: Signed-out screens **or** `accountPage` overlay (`profile`, `settings`, `account`, `history`, `recent`, `genres`) **or** the active tab (0 Home, 1 Search, 2 Library, 3 Downloads).
-2. **Floating bottom dock** (`BottomCenter`, `navigationBarsPadding()`):
-   - `MiniPlayer` (shown when signed in, not on membership gate, not on `account`, and a track is loaded).
-   - `10.dp` gap when both MiniPlayer and BottomNavigation are visible.
-   - `BottomNavigation` (hidden on `fullPage` overlays `account` and `history`, signed-out screens, and membership gate).
-3. **ProfileMenu** overlay (when open).
-4. **ExpandedPlayer** full-screen `Dialog` (when `playerExpanded && playback.track != null`).
+`MuifyApp` (`MainActivity.kt`) layers (bottom to top):
+1. **Page content**: Signed-out screens **or** `accountPage` overlay (`profile`, `settings`, `account`, `history`, `recent`, `genres`, `album`, `downloads`) **or** active tab (`0` Home, `1` Search, `2` Library, `3` Jamming).
+2. **`ProfileMenu`** overlay (when open).
+3. **`ExpandedPlayer`** (pre-composed whenever a track is loaded; off-screen at `translationY = 10000f, alpha = 0f` when collapsed, slides up via GPU `graphicsLayer` as `playerProgressState` goes `0f → 1f`).
+4. **`MiniPlayer`** (wrapped in a **stationary** `pointerInput` gesture `Box` anchored above `BottomNavigation` supporting both **vertical swipe-up** to expand the player and **horizontal left/right swipe** to skip Next/Previous with directional touch-slop lock and GPU `graphicsLayer` slide animation; visual `MiniPlayer` translates up by `-p * collapsedTopPx` and fades out over `0..0.42`).
+5. **`MorphingPlayerArtwork`** (GPU-only shared-artwork morph from `MiniPlayer`'s `42.dp` `4.dp`-rounded thumb to `ExpandedPlayer`'s full-bleed `screenWidth × heroHeight` `0.dp`-corner top artwork via `TransformOrigin(0f, 0f)`, `scaleX/Y`, `translationX/Y`).
+6. **`BottomNavigation`** (layered above `ExpandedPlayer` and translated smoothly downward by `p * navBarHeightPx` as the player opens).
+
+- **Gesture & spring physics**:
+  - Driven by synchronous `MutableFloatState` (`playerProgressState`) + `derivedStateOf` visibility flags and lambda getters (`() -> Float`, `() -> Boolean`) read only inside `graphicsLayer` / `drawBehind`.
+  - Snap animation uses `spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 750f)` with fling `initialVelocity` continuation.
 
 **BottomNavigation** (`MainActivity.kt`):
-- Inset floating glass bar: `padding(horizontal = 10.dp, bottom = 7.dp)`, height `61.dp`, `muifyGlass(RoundedCornerShape(23.dp), heavy = true)`.
-- Four equal tabs: **Home**, **Search**, **Library**, **Downloads**. Icon `23.dp`, `2.dp` gap, label `11.sp` SemiBold. Selected tint `#FFB4D0`, unselected `#FFFFFF`.
-- Tab clicks call `openPlace(index, null)`. Bottom-nav Search does **not** auto-open the keyboard.
+- Docked full-width bar, `#0B0810` fill, `1.dp` top white `8%` hairline, `navigationBarsPadding()`, content height `46.dp`, `verticalAlignment = Alignment.Bottom` (`padding(top = 6.dp, bottom = 1.dp)`).
+- Four equal tabs: **Home** (`R.drawable.ic_nav_home`), **Search** (`R.drawable.ic_nav_search`), **Library** (`R.drawable.ic_nav_library`), **Jamming** (`R.drawable.ic_jamming`) — all custom transparent-silhouette drawables (`22.dp`, tinted `#FF2E93` when selected, `#CECECE` at `72%` alpha when unselected), `1.dp` gap, label `10.sp`.
+- **Downloads** is reached via **Library → Downloads** (`accountPage = "downloads"`).
 
 ---
 
-## 5. Home
+## 5. Home & Album detail (`ConnectedHomeScreen.kt`)
 
-File: `ConnectedHomeScreen.kt`. `LazyColumn` with `contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 24.dp + LocalShellClearance.current)` and `18.dp` item spacing. No top progress bar and no top glow gradient.
+`LazyColumn` with `contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp + LocalShellClearance.current)` and `18.dp` spacing (individual sections apply `16.dp` horizontal padding so the hero slider and horizontal carousels bleed cleanly to the screen edges).
 
 Order of items (unique keys required):
-1. `header` — `Header` with `"History"` link.
-2. `search` — Fake search bar: `muifyGlass(RoundedCornerShape(12.dp))`, padding `12.dp`, muted `18.dp` search icon, placeholder `"Search songs, artists, albums..."` (`14.sp`). Tap opens Search and focuses the keyboard.
-3. `connection` — Shown only when `state.error != null && !state.needsSignIn`. `HomePanel("Connection")` (`#1C121C`, `24.dp` corner, `18.dp` padding) with pink error text and Retry button. Network failures keep cached `filesDir/home.json` with `error = null` (no offline banner).
-4. `hero` — Shown when recommendations are non-empty. First **8** recommended tracks in `HomeHeroCarousel`.
-5. `quick-explore` — Always visible.
-6. `genres` — 6 genre tiles; chevron opens `BrowseGenresPage`.
-7. `recent-title` + `recent-played` — Shown only when `GET /api/history` is non-empty (first **12** unique plays; never `ServerHome.recent`).
-8. `empty-shelf` — Only when home data loaded and hero, library tracks, shelf, and history are all empty (`"Your shelf is empty"` / `"Add songs to your library to see them here."`).
-9. `recommended-title` (`"Recommended"`) + rows — Up to 20 recommendation tracks (`key = "track:${id or videoId}"`).
+1. `header` — `Header` with `MuifyLogo`, `"Muify"`, and profile avatar (`showSearchIcon = false`, `16.dp` horizontal padding).
+2. `connection` — Only when `state.error != null && !state.needsSignIn`.
+3. `hero` — **`HomeHeroCarousel`** (first **8** recommended tracks):
+   - Near edge-to-edge `HorizontalPager` (`contentPadding = PaddingValues(horizontal = 6.dp)`, `~97%` screen width, `204.dp` tall, `RoundedCornerShape(18.dp)`) with full-bleed artwork and a left-to-right dark gradient scrim.
+   - Left overlay: `"FOR YOU"` accent label (`11.sp` Bold, `1.2.sp` tracking, no icon), bold title (`26.sp` ExtraBold), `Artist • Duration` (`13.sp`), pill `▶ Play` button (`36.dp`, `#FF2E93` fill, black text/icon), and working Favourite heart toggle (supports both library tracks and external `videoId` tracks via `HomeViewModel.toggleFavouriteTrack`).
+   - Centered pagination indicator below: active accent pill (`20×5.dp`), inactive muted dots (`5×5.dp`).
+4. `quick-explore` — **`CategoryCards`**: Edge-to-edge horizontal `LazyRow` (`contentPadding = PaddingValues(horizontal = 16.dp)`) of 4 dark bordered pills (`42.dp` tall, `RoundedCornerShape(12.dp)`, `#120E18` fill, white `10%` border, `#FF2E93` `18.dp` icon + white `14.sp` label): **Songs**, **Albums**, **Artists**, **Playlists** (no heading above).
+5. `albums` — **`HomeAlbums`**:
+   - `"Albums"` (`22.sp` Bold) header with `>` chevron (`onOpenLibrary("Albums")`).
+   - Edge-to-edge horizontal `LazyRow` (`contentPadding = PaddingValues(horizontal = 16.dp)`, `16.dp` spacing) of up to 12 albums derived from listening history (`recent`) with library fallback.
+   - **Vinyl-peek sleeve**: `140.dp` rounded (`12.dp`) album cover on left with a `Canvas`-drawn dark vinyl record (`126.dp`, concentric grooves + sheen) peeking out from behind the right edge (`164.dp` total width), followed by bold album title and muted artist name.
+   - Prefetches the first 6 albums' full tracklists via `AlbumTracksCache` (`YouTubeMusicClient.shared.albumTracks`). Tapping opens `AlbumDetailPage`.
+6. `recent-played` — **`HomeRecentlyPlayedGrid`**:
+   - `"Recently Played"` (`22.sp` Bold) header with `>` chevron (`RecentlyPlayedPage`).
+   - Swipeable `HorizontalPager` (`contentPadding = PaddingValues(horizontal = 16.dp)`, `pageSpacing = 14.dp`) paging across up to **24** recent plays from `GET /api/history` in **6-song 2-column × 3-row pages** (`56.dp` rounded `10.dp` thumbnail + bold `14.sp` title + muted `12.sp` artist), with matching centered pill/dot pagination indicators below.
+7. `empty-shelf` — Only when all sections are empty.
+8. `recommended-title` + `HomeTrackRow`s — Up to 20 tracks with instant optimistic favourite toggle (works for both library and `videoId`-only tracks).
 
-### Home components
-- **Recommended carousel (`HomeHeroCarousel` / `RecommendedCard`)**:
-  - `HorizontalPager`, `12.dp` page spacing, `28.dp` end peek when > 1 page. No pager dots.
-  - Card: height `145.dp`, corner `15.dp`, fill `#452132`. Split layout: **left 48%** full-bleed artwork, **right 52%** vertically centered text column (`16.dp` horizontal padding): title (`22.sp` Bold white, max 2 lines, `26.sp` line height), artist (`15.sp` `#D4A8B6`), duration (`14.sp` `#D4A8B6`). Whole card taps to play that track inside the full recommended list.
-- **Quick Explore**: `"Quick Explore"` (`20.sp` Bold) + 4 equal `36.dp` text-only glass pills (`muifyGlass(RoundedCornerShape(18.dp))`, `13.sp`): **Songs**, **Albums**, **Artists**, **Playlists**. Opens Library directly to that category (`libraryFromShortcut = true`); back returns to Home.
-- **SectionTitle**: `20.sp` Bold title + optional trailing `22.dp` white `KeyboardArrowRight` chevron icon (`contentDescription = "See all"`).
-- **Browse by Genre**:
-  - 3-column grid, `10.dp` gap, height `92.dp`, corner `16.dp`, bottom scrim transparent → black `72%`, white `14.sp` SemiBold label at bottom-start (`10.dp` padding).
-  - Home shows 6 genres (`Pop`, `Hip-Hop`, `Rock`, `R&B`, `EDM`, `Indie`). Chevron opens `BrowseGenresPage` (`accountPage = "genres"`) showing all **24 genres**, each with its own photo in `res/drawable-nodpi/genre_*.jpg` (Pop, Hip-Hop, Rock, R&B, EDM, Indie, Jazz, Lo-fi, Soul, Classical, Country, Metal, Folk, Latin, K-Pop, Afrobeats, Ambient, Blues, Reggae, Punk, Disco, Gospel, Piano, Focus).
-  - Tap sets Search query to that genre without opening the keyboard (`openBrowse`).
-- **Recently Played**:
-  - Horizontal `LazyRow` (`12.dp` gap) of `112.dp` square cards (`16.dp` corner, `#2A1524` fallback), `13.sp` title, `12.sp` artist.
-  - Chevron opens `RecentlyPlayedPage` (`accountPage = "recent"`): `"←  Back"` pink button, `"Recently Played"` `28.sp` SemiBold, `60.dp` rows (`48.dp` art corner `10.dp`, title `15.sp`, `"artist · m:ss"` `12.sp`).
-- **Recommended rows (`HomeTrackRow`)**: Height `60.dp`, `48.dp` art (`10.dp` corner), `15.sp` title, `"artist · m:ss"` `12.sp`, `36.dp` heart hit target (pink `22.dp` filled / white `55%` `20.dp` outline; disabled when loading or `track.id` is blank), `34.dp` white `8%` play circle (`18.dp` icon).
-- **Artwork loading**: Decoded at exact pixel buckets (hero `360.dp`, recent `112.dp`, row `48.dp`) with `Scale.FILL`, `Precision.INEXACT`, shared `artworkDecodeDispatcher` (`Dispatchers.IO.limitedParallelism(2)`), crossfade off.
+### Album detail page (`AlbumDetailPage`)
+- Scrollable `LazyColumn` with its own scroll-linked magenta-plum top wash fading cleanly to `#000000`.
+- Top bar: circular `38.dp` dark back button (left), centered `224.dp` rounded (`10.dp`) album cover, circular `38.dp` overflow button (right).
+- Album title (`26.sp` Bold), `22.dp` circular artist thumbnail + artist name (`14.sp` SemiBold), `"Album · N songs"` metadata (`13.sp` `#CECECE`).
+- Action row: mini album art preview (`28×36.dp`), Save, Download, Share on left; `#FF2E93` Shuffle icon + `52.dp` `#FF2E93` circular Play button (black `30.dp` Play icon) on right.
+- Tracklist rows loaded from `AlbumTracksCache` (or fetched via `YouTubeMusicClient.shared.albumTracks`).
 
 ---
 
-## 6. Search
+## 6. Search (`BrowseScreens.kt`)
 
-File: `BrowseScreens.kt`. Padding horizontal `16.dp`, top `8.dp`, bottom `LocalShellClearance.current`.
+Padding horizontal `16.dp`, top `8.dp`, bottom `LocalShellClearance.current`. Shares `searchListState` with `MainActivity` to drive the scroll-to-black top wash.
 
 Two modes via `atTop = focused || query.isNotBlank() || category != "All"`:
-- **Discover (`!atTop`)**: `Header` with `"History"` link, `"Search"` (`32.sp` Bold), `SearchField`, then `SearchDiscover`.
-- **Results (`atTop`)**: Header and big title hide so `SearchField` moves to the top, followed by `SearchResultHeader` chips. No back arrow beside the field.
-
-### Search details
-- **Field (`SearchField`)**: Pill `OutlinedTextField` (`CircleShape`), single line, max 200 chars, placeholder `"Search for songs, artists, albums..."` (`15.sp`), fill `#242126`, border white `10%` unfocused / `16%` focused, accent cursor, trailing Clear button when non-empty, IME Search hides keyboard.
-- **Discover (`SearchDiscover`)**: `22.dp` vertical spacing:
-  1. **Browse by Category** — 4 category pills (`Songs`, `Albums`, `Artists`, `Playlists`) that select the local Search chip (do **not** open Library).
-  2. **Recent Searches** — Up to 8 saved terms (`SharedPreferences` `muify_search` / `recent`), `"Clear"` action, rows with history icon `18.dp`, term `15.sp`, forward arrow `16.dp`, white `8%` divider.
-  3. **Popular Searches** — First 6 from `GET /api/explore`, rendered as clean text rows (`15.sp` + forward arrow + white `8%` divider). Tap fills query.
-- **Result chips (`SearchResultHeader`)**: Horizontal scroll (`8.dp` gap): `All`, `Songs`, `Albums`, `Artists`, `Playlists`. Selected: white `16%` fill (`18.dp` corner); unselected: `muifyGlass(RoundedCornerShape(18.dp))`.
-- **Blank query while `atTop`**: Displays up to 20 cached previously searched songs (`rememberedSongs`) if available, otherwise empty spacer.
-- **Active query**:
-  - `"Searching…"` + 4 skeleton rows (`SearchPlaceholder`) appear **outside** the list only while pending and zero hits are visible.
-  - **All**: Top result card, Songs (`"See all ›"`), Artists, Albums. **Playlists**: static `"No playlists found."`.
-  - Tap on any song hides keyboard and starts playback immediately (no row-level `"Preparing audio…"` state). Errors render muted with an accent `"Retry search"` button.
+- **Animated search-bar transition on tap**:
+  - `SearchField` observes `it.hasFocus` so tapping the search bar immediately triggers `atTop = true` (even before typing).
+  - The centered `"Search"` header (`20.sp` Bold, no left/right circular icons) smoothly collapses via `AnimatedVisibility(shrinkVertically + fadeOut, 260 ms FastOutSlowInEasing)` so the full-width search bar glides upward smoothly.
+  - The body cross-fades and subtly slides (`AnimatedContent`, `240–260 ms`) between `SearchDiscover` and search results.
+- **`SearchField`**: Full-pill (`CircleShape`) `OutlinedTextField`, borderless unfocused (`White 10%` fill, `12%` + `14%` border when focused), leading `22.dp` search icon, placeholder `"What do you want to listen to?"`, `#FF2E93` cursor, trailing Clear button when non-empty.
+- **Discover (`!atTop`)**:
+  1. **Discover Something New** (`20.sp` Bold): Wrapped `FlowRow` of soft `CircleShape` pills (`Reggae`, `Pop`, `Jazz`, `Peaceful`, `Soothing`, `Soft`, `Hip Hop`).
+  2. **Browse all** (`20.sp` Bold): 2-column grid of `118.dp` rounded (`16.dp`) cards with dedicated offline photographic drawables (`res/drawable-nodpi/browse_*.jpg`): **Live Events** (with `"New"` badge), **Desi**, **Love**, **Instrumental**, **Acoustic**, **Chill**, **Hip Hop**, **Workout**.
+  3. **Recent Searches** (when non-empty) with `"Clear"` action.
+- **Results (`atTop`)**: `SearchResultHeader` pill chips (`All`, `Songs`, `Albums`, `Artists`, `Playlists`), cached `rememberedSongs` when blank, or Top Result / Songs / Artists / Albums.
 
 ---
 
-## 7. Library
+## 7. Library (`LibraryScreen.kt`)
 
-File: `LibraryScreen.kt`. Real backend data only (never `sampleHomeData`). Padding horizontal `16.dp`, bottom `LocalShellClearance.current`.
-
-- **Header**: `"Search"` text link.
-- **Menu (`category == "menu"` and no opened collection)**:
-  - Title `"Library"` (`28.sp` Bold).
-  - Row of 4 equal `36.dp` text-only glass pills (`muifyGlass(RoundedCornerShape(18.dp))`, `13.sp`): **Playlists**, **Albums**, **Artists**, **Songs**.
-  - Flat text-only `LibraryMenuRow`s (`15.sp` Medium title, `12.sp` muted subtitle, `14.dp` chevron, `12.dp` vertical padding): **Liked Songs** (`"{n} songs"`), **Downloads** (`"Saved on this phone"` → tab 3), **Recently Played** (`"Listening history"` → history page).
-  - `"Your Playlists"` (`20.sp` Bold) + `PlaylistRow`s (`64.dp` tall, `52.dp` art corner `12.dp`, title `15.sp`, `"{n} songs"` `12.sp`, `36.dp` play circle) or `"No playlists yet."`.
-- **Category & opened collection pages**: Show `"←  Back"` (pink) + title (`28.sp` Bold). Back closes opened collection → returns to Library menu (or pops back to Home if `openedFromOutside`).
-- **Track rows (`LibraryTrackRow`)**: `60.dp` tall, `48.dp` art (`10.dp` corner), `15.sp` title, `"artist · m:ss"` `12.sp`, text heart glyph `♥` / `♡` (`18.sp`, pink or muted).
+Pure `#000000` dark background (no top wash). Real backend data only (never `sampleHomeData`).
+- **Header**: `Header` with Search icon (`showSearchIcon = true`) and profile avatar.
+- **Menu**:
+  - `"Library"` (`28.sp` Bold).
+  - 4 equal category pills (**Playlists**, **Albums**, **Artists**, **Songs**) — first pill highlighted in `MuifyColors.Accent` (`#FF2E93`) with black text.
+  - 3 rounded dark card rows (`LibraryCardRow`, `#120E18`, `RoundedCornerShape(14.dp)`): **Liked Songs** (heart badge + count), **Downloads** (download badge + `"Saved on this phone"`, opens `DownloadsScreen`), **Recently Played** (clock badge + `"History"`).
+  - `"Your Playlists"` section with borderless playlist rows.
+- **Albums list**: `52.dp` rounded album thumbnails alongside album name and song count; tapping opens `AlbumDetailPage`.
 
 ---
 
-## 8. Downloads
+## 8. Jamming & Downloads (`MainActivity.kt`, `BrowseScreens.kt`)
 
-File: `BrowseScreens.kt` (`DownloadsScreen`). Padding horizontal `16.dp`, bottom `LocalShellClearance.current`.
-
-- **Header**: `"Search"` text link.
-- **Title & copy**: `"Downloads"` (`32.sp` Bold) + `"Songs already on the server stream from there. This list shows what the server is fetching."` (`14.sp` muted).
-- **Filters**: Horizontal scrollable row (`8.dp` gap) of pills (`18.dp` corner, `13.sp`): **All**, **Queued**, **Downloading**, **Failed**, **On device**. Selected: white `16%` fill; unselected: `muifyGlass`.
-- **Rows**: `SongSummary` + `Retry` (when failed) or `Remove` (otherwise) + status detail (`Queued`, `Downloading · N%`, `Failed`, `On device`) + `3.dp` accent `LinearProgressIndicator` while downloading.
+- **Jamming (`JammingComingSoonScreen`, tab 3)**: Pure `#000000` dark background with `Header`, centered accent-tinted `ic_jamming` badge, `"Jamming"` title, and `"Coming soon"` placeholder card.
+- **Downloads (`DownloadsScreen`, via Library → Downloads)**: Pure `#000000` dark background, `"Downloads"` (`32.sp` Bold), filter pills (`All`, `Queued`, `Downloading`, `Failed`, `On device`), and download rows with `#FF2E93` progress bar.
 
 ---
 
 ## 9. Player (`PlayerUi.kt` & `MarqueeText.kt`)
 
+### Dynamic song-artwork color palette (`extractArtworkPalette`)
+- Extracts two cached colors per artwork URL (`artworkPaletteCache`):
+  - **`backdrop`**: deep rich cover-art hue used for `ExpandedPlayer`, `MiniPlayer`, `SwipedPlayerBar`, and `PlayerBottomCard` (Up Next) backgrounds.
+  - **`accent`**: luminous, high-contrast cover-art hue (clamped saturation & lightness) animated onto the Play/Pause button, `WaveformSeekBar` played bars, active heart, shuffle, repeat, and status text.
+  - Tinted translucent circular icon buttons (`iconCircleColor`) derive from `backdrop` so the back chevron, 3-dot menu, heart, and prev/next circles harmonize with each song's cover art.
+
 ### Mini player (`MiniPlayer`)
-- Floating above `BottomNavigation`: `padding(horizontal = 12.dp)`, `muifyGlass(RoundedCornerShape(17.dp), heavy = true)`, inner padding `horizontal = 10.dp, vertical = 4.dp`.
-- Top row: `36.dp` artwork (`14.dp` corner, black fallback), `12.dp` gap, `MarqueeText` title (`14.sp` Medium) + subtitle (`state.error` if set, else `MarqueeText` artist `12.sp` muted—**no `"Buffering…"` text**).
-- Trailing controls: Favourite heart `IconButton` (`48.dp` target, `22.dp` icon, `#FF6198` when liked, disabled when `track.id` is blank or `favouriteBusy`) + `40.dp` white `PlayPauseButton` (`flat = true, light = true`, `#221C20` icon).
-- Bottom edge: `PlaybackSeekBar(..., hairline = true)` (`2.dp` stroke, no thumb).
+- Docked full-width bar whose background animates to the current song's `backdrop` color (fallback `#140F1A`, `1.dp` top white `8%` hairline; transparent during swipe-up morph).
+- **Horizontal swipe to skip**: Swiping left skips to Next track, swiping right goes to Previous track, with directional touch-slop lock and smooth `graphicsLayer` content slide/fade.
+- Row (`padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 5.dp)`): `42.dp` artwork (`4.dp` corner), `MarqueeText` title (`14.sp` Medium white) + subtitle (`#CECECE` `12.sp`), `40.dp` Favourite heart (enabled for both library `id` and external `videoId` tracks), `40.dp` Play/Pause icon (`26.dp` white).
+- Bottom edge: `1.2.dp` hairline `PlaybackSeekBar` that hides instantly (`alpha = 0f`) when swipe-up starts.
 
 ### Expanded player (`ExpandedPlayer`)
-- Full-screen `Dialog` with its own `rememberLayerBackdrop()` so the Up Next sheet blurs the player behind it.
-- Background: vertical gradient `#07040C` → `#0B0610`, `WindowInsets.safeDrawing`, horizontal padding `18.dp`, bottom padding `120.dp` for the resting sheet.
-- **Header (`52.dp`, `8.dp` top spacer)**: Down chevron (`"Close player"`), centered `"PLAYING FROM"` (`11.sp`, `1.4.sp` tracking) + `MarqueeText` source (`state.playlistName ?: track.album.ifBlank { "Your queue" }`, `16.sp` SemiBold), trailing More menu (`#24141F` dropdown: `"Save on this device"` / `"Saving"` / `"Saved on this device"`).
-- **Artwork**: Square `(screenWidth - 36.dp) * 0.86f`, `18.dp` corner, black fallback, decoded with `Precision.EXACT`.
-- **Title & Heart**: `MarqueeText` title (`26.sp` Bold) + `MarqueeText` artist (`15.sp` muted) + `28.dp` heart icon (`playerAccent` when liked, else `playerText`).
-- **Seek bar**: `PlaybackSeekBar(..., showTimes = true, lightThumb = true)` — `3.dp` rail (white `16%` track, accent `35%` buffered, accent played), `4.dp` **white** thumb (no halo), timestamps `12.sp` muted below.
-- **Transport** (`SpaceEvenly`, `18.dp` top padding): Shuffle, Previous, **72.dp Play/Pause** (warm white gradient `#FFFAF4` → `#E8DFDA`, white `85%` border, `#221C20` `33.dp` icon, `0.95f` press scale), Next, Repeat (`Repeat` / `RepeatOne`). Side targets `48.dp` with `28.dp` icons (accent when active).
-- **Status line**: `state.error ?: state.message` in `#FF6B9D` `13.sp` (no `"Buffering…"` text).
+- **Full-bleed edge-to-edge top album artwork**:
+  - Spans 100% width and extends behind the status bar and floating header (`heroHeight = (screenHeight * 0.65f).coerceIn(400.dp, 620.dp)`, `ContentScale.Crop`).
+  - **Top legibility scrim**: `Black 55% → Transparent` over the top `22%` of the artwork.
+  - **Floating header (`statusBarsPadding()`, `52.dp`)**: `44.dp` tinted translucent circular down-chevron button (left), centered `"PLAYING FROM ..."` + `MarqueeText` source, `44.dp` tinted circular `MoreVert` button (right) with `"Save on this device"` dropdown.
+  - **Progressive bottom blur & multi-stop fade**: Blurred copy (`22.dp` blur on Android 12+, graceful gradient fallback on API < 31) masked with `CompositingStrategy.Offscreen` + `BlendMode.DstIn` so the top stays sharp and the bottom ~35% blurs softly into the dynamic `fadeSeamColor` / `backdrop` background.
+  - **Track info inside the faded lower artwork zone**: `MarqueeText` title (`23.sp` Bold white) + `MarqueeText` artist (`14.sp` `#CECECE`) on the left, `44.dp` tinted circular Favourite button on the right.
+  - (In `phoneOnly` builds with `BuildConfig.PLAYER_TERMINAL_MODE = true`, replaces the artwork with `PlaybackTerminalView` showing live playback/race/latency/cache logs.)
+- **Lower controls** (shifted down for balanced breathing room above `navigationBarsPadding()`):
+  - **Waveform seek bar (`WaveformSeekBar`)**: `54.dp` tall canvas with 44 deterministic vertical pill bars (`3.2.dp` stroke, `StrokeCap.Round`); played bars use `animatedAccentColor`. Live timestamps (`12.sp` `#CECECE`) below.
+  - **Transport row**: Shuffle (`animatedAccentColor` when active), Previous (`52.dp` `iconCircleColor`), Play/Pause (`68.dp` `animatedAccentColor` circle with auto-contrast icon tint), Next (`52.dp` `iconCircleColor`), Repeat (`animatedAccentColor` when active).
+  - **Bottom Up Next handle**: Centered `40.dp × 4.dp` white `36%` pill handle (tappable, or swipe up anywhere on the player page).
 
-### Up Next sheet (`PlayerBottomCard`) & swipe-up compact bar (`SwipedPlayerBar`)
-- **Sheet container**: Bottom-aligned, horizontal margin `10.dp`, bottom `8.dp`, height `maxSheetDp` translated via `translationY` (`sheetShiftPx`) so the list never jumps during drag. Surface: `muifyGlass(RoundedCornerShape(21.dp))`, `12.dp` padding.
-- **Grab handle**: `32×3.dp` pill in `#827981`.
-- **Segmented tabs**: `#191619` container (`15.dp` corner, `4.dp` padding), selected tab `#494247` (`11.dp` corner, `12.sp` Bold `#F7F2F6`), unselected transparent (`12.sp` Medium muted): **Up Next** / **Lyrics** / **Details**.
-  - **Up Next**: `"Next in queue"` (`18.sp` Bold) + `LazyColumn` (no scrollbar). Rows: `43.dp` art (`6.dp` corner), `15.sp` Bold title, `"artist · m:ss"` `13.sp` muted, trailing `"⋯"` (`#C8BDC4`).
-  - **Lyrics**: `"Lyrics are currently unavailable."` (`14.sp` muted). Do not invent lyrics.
-  - **Details**: Scrollable `Title`, `Artist`, `Album` (if non-blank), `Duration` (if > 0).
-- **Compact header (`SwipedPlayerBar`)**: Fades in as `expand` goes `0.4 → 1.0` (main page fades out `0.15 → 1.0`). `68.dp` art (`8.dp` corner), `22.sp` Bold title, `state.error ?: track.artist` `13.sp`, `40.dp` white play/pause (`light = true`), and hairline beside-times seek bar (`besideTimes = true, hairline = true`).
-- **Gesture physics**:
-  - `peek = 112.dp`, max sheet stops `12.dp` below the measured compact header height.
-  - Drag handle / sheet gestures live on the fixed outer player box (`sheetDrag` + `NestedScrollConnection`s) and coast naturally using `splineBasedDecay` (min fling velocity `80 px/s`) rather than snapping open/closed.
-  - Downward dismiss works only when sheet is collapsed (`expand == 0`), page scroll is `0`, and (on Up Next) queue list is at top (`96.dp` threshold or `> 24.dp` with fling `> 1200 px/s`).
+### Up Next sheet (`PlayerBottomCard`) & compact bar (`SwipedPlayerBar`)
+- **Completely hidden (`peekPx = 0f`, `alpha = 0f`)** while on the Player page.
+- **Dynamic background**: Adapts smoothly to the current song's `backdrop` color (darkened to blend seamlessly with the player).
+- **No overlap with top bar**: `SwipedPlayerBar` measures its full height including `statusBarsPadding()` (`onSizeChanged` placed *before* `statusBarsPadding()`) with an `8.dp` gap below, and `PlayerBottomCard` applies `navigationBarsPadding()`.
+- **Header**: Grab handle, bold `"Up Next"` (`20.sp`) on left, `PlaylistAdd` icon on right.
+- **Queue rows**: `48.dp` rounded (`6.dp`) artwork, `15.sp` SemiBold title, `13.sp` `"artist • m:ss"`, trailing `DragHandle` icon.
 
 ---
 
-## 10. Auth & membership (`AuthScreens.kt`)
+## 10. Auth, profile, account, settings & history (`AuthScreens.kt`, `AccountScreens.kt`)
 
-- **Welcome (`WelcomeScreen`)**: Background `#262227` with a `#423940` radial glow at top-left. Top `"Muify"` (`18.sp` SemiBold) + white `8%` hairline. Bottom-anchored 3-page `HorizontalPager` (`150.dp` tall; lead & highlight both `32.sp` SemiBold `#F7F2F6`, body `15.sp` muted), white pager dots (`8.dp` / `7.dp`), `"Get Started"` pill (`52.dp`, `#F3DCE4` fill, `#38232D` text), `"Log In"` pill (`52.dp`, `muifyGlass(RoundedCornerShape(26.dp))`).
-- **Login / Signup (`AuthCard`)**: Centered `#1C121C` card (`32.dp` corner, `24×28.dp` padding, `imePadding`). Text `"Muify"` (`18.sp`), title `30.sp` SemiBold (`"Welcome back"` / `"Create account"`), `AuthField` inputs (`48.dp`, `16.dp` corner, black `25%` fill, white `10%` border), `48.dp` accent submit pill, footer toggle link in `#FF6B9D`.
-- **Subscription gate (`SubscriptionGate`)**: Shown for signed-in non-premium users (Home not loaded, polls every 15s). `36.dp` `MuifyLogo` + `"Muify"` `20.sp`, gradient card `#38253E` → `#210F20` (`32.dp` corner, `#FF6B9D` `15%` border), status chip, feature list, `"Request Subscription"` pill (or `"Awaiting administrator approval"`), footer actions (`Refresh Status`, `Account settings`, `Logout`).
-
----
-
-## 11. Profile, account, settings, history (`AccountScreens.kt`)
-
-- **ProfilePage** (shell stays visible): Scrolling column (`16.dp` padding, `14.dp` spacing). `72.dp` accent avatar (`28.sp` SemiBold), `28.sp` Bold display name, `@username` + `PremiumBadge` (`"♕  PREMIUM"`, `10.sp` Bold `#FF6B9D` on `12%` fill / `35%` border). Three `72.dp` rounded (`16.dp`) `StatTile`s (`#3A2A32` Songs, `#24383A` Likes, `#3A2A32` Plays). Flat `ActionRow`s (`Settings`, `Listening history`, `Log out`) with `›` and white `8%` divider. Logout confirmation shows two `40.dp` `muifyGlass` pills (`Stay` / `Log out`).
-- **AccountPage** (`fullPage`, no nav/mini player): `"←  Back"` (`#FF6B9D`), `"Your account"` `32.sp`, `MembershipCard`, `#1C121C` form card (`28.dp` corner) with Display name (≤ 40), Email (≤ 254), and `48.dp` accent Save pill.
-- **SettingsPage**: `Header` with `"Search"` link above a scrollable column (`"Settings"` `32.sp`, `MembershipCard`, `"Account & membership details  →"`, Display name field, `"Download when you press play"` checkbox card, storage stats card, `"Check for update"` card) + pinned bottom footer (`padding(bottom = 12.dp + LocalShellClearance.current)`) with `52.dp` Save pill (disabled `#2A2430` unless dirty) and `"Profile"` link.
-- **HistoryPage** (`fullPage`, nav hidden, mini player kept): `"←  Back"`, `"Listening history"` `32.sp`, `#1C121C` rows (`18.dp` corner, `14.dp` padding) with `48.dp` artwork (`10.dp` corner, `#2A1524` fallback), title, artist, and right-aligned listen duration (`formatListen`).
+- **Welcome (`WelcomeScreen`)**: `#000000` base with radial `WelcomeRadialStart` (`#47122D`) glow, `52.dp` `#FF2E93` `"Get Started"` pill (black text), `52.dp` `muifyGlass` `"Log In"` pill.
+- **Login / Signup (`AuthCard`)**: Centered `#120E18` card (`32.dp` corner), `48.dp` `#FF2E93` submit pill (black text).
+- **Subscription gate (`SubscriptionGate`)**: Dark magenta-tinted gradient card with `#FF2E93` accents.
+- **ProfilePage**: `72.dp` `#FF2E93` avatar, display name, `@username` + `PremiumBadge`, three `#1B1524` `StatTile`s, `ActionRow`s (`Settings`, `Listening history`, `Log out`).
+- **AccountPage / SettingsPage / HistoryPage**: `#120E18` cards, `#FF2E93` Save pills (black text), `48.dp` history artwork rows.
 
 ---
 
-## 12. Constraints & invariants for any redesign
+## 11. Constraints & invariants for any redesign
 
-- Keep **one** `statusBarsPadding()` + horizontal `safeDrawing` inset on `MuifyApp` and pass bottom clearance via `LocalShellClearance` so glass docks blur scrolling content underneath. `ExpandedPlayer` manages its own `safeDrawing` inset.
-- Never apply `muifyGlass` inside `LocalBackdropCapture == true` without the fallback check (causes recursive HWUI render overflow).
+- Keep **one** `statusBarsPadding()` + horizontal `safeDrawing` inset on `MuifyApp` and pass bottom clearance via `LocalShellClearance`. `ExpandedPlayer` manages its own `statusBarsPadding()` / `navigationBarsPadding()` for full-bleed artwork.
+- Keep `MiniPlayer` swipe `pointerInput` on a **stationary** wrapper `Box` (never on a translating `graphicsLayer` node) and keep `ExpandedPlayer` / `MorphingPlayerArtwork` pre-composed off-screen when collapsed to prevent frame-1 jumps.
+- Keep `MorphingPlayerArtwork` target geometry (`screenWidth × heroHeight`, `0.dp` corner radius) synced with `ExpandedPlayer` full-bleed artwork.
+- On `SwipedPlayerBar`, keep `.onSizeChanged` **before** `.statusBarsPadding()` so `PlayerBottomCard` never overlaps the compact top bar.
 - Keep `Home` free of a top loading bar and offline connection banner (`filesDir/home.json` cache).
 - `Recently Played` on Home must come from `GET /api/history`, never `ServerHome.recent`.
-- Quick Explore pills open **Library** and pop back to **Home**; Search category pills stay on **Search**.
+- Keep Library, Jamming, and Downloads pure `#000000` dark (no top wash) with smooth `360 ms` wash alpha fade across tab switches.
 - Keep `HomeContent`, `HomeState`, and `SearchScreen` new parameters at the **end with defaults** so `HomeScrollTest` and `MusicSearchTest` positional calls keep compiling.
-- Never feed `sampleHomeData` into Library. Never invent lyrics (keep `"Lyrics are currently unavailable."`).
-- Unused legacy composables (`Greeting`, `FeaturedCard`, `ShelfSection`, `DailyMixSection`, `ListeningSection`, `WelcomeWave`) still compile in `MainActivity.kt` / `HomeSections.kt` / `AuthScreens.kt` but are **not** mounted on live screens—do not reintroduce them.
+- Never feed `sampleHomeData` into Library.
 
 ---
 
-## 13. Source map
+## 12. Source map
 
 | UI area | File |
 |---------|------|
-| Window, `muifyGlass`, `Header`, `BottomNavigation`, `MuifyLogo`, shell | `MainActivity.kt` |
-| Home, genres (`allGenres`), recently played page | `ConnectedHomeScreen.kt` |
-| Search, downloads | `BrowseScreens.kt` |
-| Library | `LibraryScreen.kt` |
-| Mini player, expanded player, Up Next sheet, swiped bar, seek bar | `PlayerUi.kt` |
+| Centralized color palette tokens | `ui/theme/MuifyColors.kt` |
+| Window, `muifyTopWashBackground`, `muifyGlass`, `Header`, `BottomNavigation`, `JammingComingSoonScreen`, `MuifyLogo`, player morph shell | `MainActivity.kt` |
+| Home (`HomeHeroCarousel`, `CategoryCards`, `HomeAlbums`, `HomeRecentlyPlayedGrid`), `AlbumDetailPage`, `AlbumTracksCache`, genres, recently played page | `ConnectedHomeScreen.kt` |
+| Search (`SearchField`, animated header/body transition, `SearchDiscover`, `BrowseAllTile`), downloads | `BrowseScreens.kt` |
+| Library (`LibraryCardRow`, category pills, playlists) | `LibraryScreen.kt` |
+| Mini player (horizontal swipe + dynamic color), full-bleed expanded player, `extractArtworkPalette`, `WaveformSeekBar`, `MorphingPlayerArtwork`, Up Next sheet, swiped bar | `PlayerUi.kt` |
 | Continuous scrolling player text | `MarqueeText.kt` |
 | Welcome, login/signup, membership gate | `AuthScreens.kt` |
 | Profile menu, profile, account, settings, history, `PremiumBadge` | `AccountScreens.kt` |
-| Playback diagnostics terminal (currently mounted in `phoneOnly`) | `AttemptTerminal.kt` |
-| Unused legacy home sections | `HomeSections.kt` |
+| Playback diagnostics terminal (mounted in `phoneOnly`) | `AttemptTerminal.kt` |
+| Browse all thumbnails (`browse_*.jpg`), genre photos (`genre_*.jpg`), nav icons (`ic_nav_home.png`, `ic_nav_search.png`, `ic_nav_library.png`, `ic_jamming.png`) | `app/src/main/res/drawable-nodpi/` & `drawable/` |
 | Custom back stack & navigation rules | `docs/NAVIGATION.md` |

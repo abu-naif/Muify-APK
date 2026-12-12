@@ -2,6 +2,7 @@ package com.example.muify
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
@@ -19,8 +20,10 @@ import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
@@ -34,6 +37,7 @@ import kotlin.math.abs
 object MuifyBackend {
     @Volatile private var instance: HomeRepository? = null
     fun initialize(context: android.content.Context) {
+        ServerConfig.initialize(context)
         if (instance == null) synchronized(this) {
             if (instance == null) instance = HomeRepository(context.applicationContext)
         }
@@ -57,6 +61,28 @@ internal object ExoAudioCache {
         }
 }
 
+internal enum class CacheRetentionAction { KEEP, KEEP_AND_FINISH_SERVER, EVICT }
+
+internal fun decideCacheRetention(
+    isMetered: Boolean,
+    reachedEnd: Boolean,
+    playedMs: Long,
+    durationMs: Long,
+    playedFromServer: Boolean
+): CacheRetentionAction {
+    val fraction = if (durationMs > 0L) playedMs.toDouble() / durationMs.toDouble() else 0.0
+    val fullyPlayed = reachedEnd || fraction >= 0.95
+    return if (isMetered) {
+        if (fullyPlayed) CacheRetentionAction.KEEP else CacheRetentionAction.EVICT
+    } else {
+        when {
+            fullyPlayed || fraction >= 0.50 ->
+                if (playedFromServer) CacheRetentionAction.KEEP_AND_FINISH_SERVER else CacheRetentionAction.KEEP
+            else -> CacheRetentionAction.EVICT
+        }
+    }
+}
+
 @UnstableApi
 class PlaybackService : MediaSessionService() {
     companion object {
@@ -77,12 +103,21 @@ class PlaybackService : MediaSessionService() {
     private var preResolvingVideoId: String? = null
     private var wholeJob: Job? = null
     private var wholeId: String? = null
-    private var finishedId: String? = null
+    private var raceFallbackJob: Job? = null
+    private var activeCacheKey: String? = null
+    private var activeTrackId: String? = null
+    private var activePlayedFromServer = false
+    private var activeWasAlreadyCached = false
+    private var activeDurationMs = 0L
+    private var activeMaxPositionMs = 0L
+    private var activeReachedEnd = false
+    private var activeRetentionHandled = true
     private var restoring = false
     private var recommendations: RecommendationController? = null
     private var hybridPlayback: HybridPlaybackCoordinator? = null
     private var listenGeneration = 0
     @Volatile private var listenedSeconds = 0.0
+    private var notificationPosted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -127,7 +162,12 @@ class PlaybackService : MediaSessionService() {
                 return ResolvingDataSource.Factory(upstream) { it.withUri(Uri.fromFile(offline)) }
             }
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(id))
-            if (length <= 0 || !cache.isCached(id, 0, length)) return null
+            if (length <= 0 || !cache.isCached(id, 0, length)) {
+                // Evict any partial/stale cache from a different source or container before starting
+                // a fresh stream so CacheDataSource never mixes bytes across formats on seek.
+                runCatching { cache.removeResource(id) }
+                return null
+            }
             return androidx.media3.datasource.DataSource.Factory {
                 val source = CacheDataSource.Factory().setCache(cache).setCacheWriteDataSinkFactory(null).createDataSource()
                 object : androidx.media3.datasource.DataSource by source {
@@ -136,30 +176,67 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
-        fun serverCandidate(id: String, streamUrl: String?): androidx.media3.datasource.DataSource.Factory {
+        fun clearPartialCache(key: String) {
+            if (!isLocallyCached(key)) {
+                runCatching { cache.removeResource(key) }
+            }
+        }
+        fun serverCandidate(id: String, streamUrl: String?, onFirstPayloadByte: (() -> Unit)?): androidx.media3.datasource.DataSource.Factory {
             val targetUrl = streamUrl?.takeIf { it.isNotBlank() } ?: repository.streamUrl(id)
-            val directUpstream = ResolvingDataSource.Factory(upstream) { spec ->
-                spec.buildUpon().setUri(Uri.parse(targetUrl)).setKey(id).build()
+            val directUpstream = androidx.media3.datasource.DataSource.Factory {
+                val inner = upstream.createDataSource()
+                var notified = false
+                object : androidx.media3.datasource.DataSource by inner {
+                    override fun open(dataSpec: DataSpec): Long =
+                        inner.open(dataSpec.buildUpon().setUri(Uri.parse(targetUrl)).setKey(id).build())
+
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        val count = inner.read(buffer, offset, length)
+                        if (count > 0 && !notified) {
+                            notified = true
+                            onFirstPayloadByte?.invoke()
+                        }
+                        return count
+                    }
+                }
             }
             return CacheDataSource.Factory()
                 .setCache(cache)
                 .setUpstreamDataSourceFactory(directUpstream)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         }
+        fun cacheWrap(key: String, rawUpstream: androidx.media3.datasource.DataSource.Factory): androidx.media3.datasource.DataSource.Factory {
+            val keyedUpstream = androidx.media3.datasource.DataSource.Factory {
+                val inner = rawUpstream.createDataSource()
+                object : androidx.media3.datasource.DataSource by inner {
+                    override fun open(dataSpec: DataSpec): Long =
+                        inner.open(dataSpec.buildUpon().setKey(key).build())
+                }
+            }
+            return CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(keyedUpstream)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }
 
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
         val cached = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(resolving)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        val normal = DefaultMediaSourceFactory(cached)
+        val normal = DefaultMediaSourceFactory(cached, extractorsFactory)
         val factory = object : androidx.media3.exoplayer.source.MediaSource.Factory by normal {
             override fun createMediaSource(mediaItem: MediaItem): androidx.media3.exoplayer.source.MediaSource {
                 val uri = mediaItem.localConfiguration?.uri
                 return uri?.let { hybridPlayback?.preloadedSource(it) } ?: normal.createMediaSource(mediaItem)
             }
         }
-        val loadControl = NativeStartupLoadControl()
-        val player = ExoPlayer.Builder(this)
+        val loadControl = NativeStartupLoadControl(isMeteredNetwork = ::isMeteredNetwork)
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(factory)
             .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
@@ -168,9 +245,20 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         val hybrid = HybridPlaybackCoordinator(this, repository, scope, File(cacheDir, "hybrid"), loadControl.allocator,
-            ::cacheCandidate, ::serverCandidate,
+            ::cacheCandidate, ::serverCandidate, ::cacheWrap,
             packageName.endsWith(".benchmark") || packageName.endsWith(".phoneonly") ||
-                applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) { id ->
+                applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) { id, key, fromServer, alreadyCached ->
+            if (activeCacheKey != key) {
+                finalizeActiveCache()
+            }
+            activeTrackId = id
+            activeCacheKey = key
+            activePlayedFromServer = fromServer
+            activeWasAlreadyCached = alreadyCached
+            activeDurationMs = player.duration.takeIf { it > 0L } ?: 0L
+            activeMaxPositionMs = player.currentPosition.coerceAtLeast(0L)
+            activeReachedEnd = false
+            activeRetentionHandled = false
             if (historyTrackId != id) startHistory(player, id)
         }
         hybridPlayback = hybrid
@@ -182,7 +270,6 @@ class PlaybackService : MediaSessionService() {
                 pinAround(player)
             },
             onPlayable = { id ->
-                cacheWhole(id)
                 startHistory(player, id)
                 pinAround(player)
             },
@@ -204,21 +291,70 @@ class PlaybackService : MediaSessionService() {
                 recommendations?.cancelPrepare()
                 hybrid.retain(player, mediaItem?.localConfiguration?.uri)
                 if (recommendations?.applying == true) return
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) hybrid.trackChanged(mediaItem)
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                        activeReachedEnd = true
+                    }
+                    finalizeActiveCache()
+                    hybrid.trackChanged(mediaItem)
+                }
                 val heard = listenedSeconds
                 recommendations?.onTransition(reason, heard)
                 prefetchingId = null
                 preResolvingVideoId = null
                 if (!restoring) PlaybackStore.write(this@PlaybackService, player)
                 val current = player.currentMediaItem
+                raceFallbackJob?.cancel()
+                raceFallbackJob = null
                 if (current?.isMuifyTrack() != true) return
                 if (!restoring && !current.isPendingTrack() && current.localConfiguration?.uri?.host != "race") {
                     val currentId = current.libraryId()
+                    val currentCacheKey = currentId ?: current.catalogVideoId().takeIf { it.length == 11 }
                     val currentIndex = player.currentMediaItemIndex
-                    if (currentId != null && current.catalogVideoId().length == 11 && currentIndex in 0 until player.mediaItemCount) {
-                        scope.launch {
-                            val localReady = withContext(Dispatchers.IO) { isLocallyCached(currentId) }
-                            if (!localReady && player.currentMediaItem == current && player.currentMediaItemIndex == currentIndex) {
+                    if (currentCacheKey != null && (currentId != null || current.catalogVideoId().length == 11) &&
+                        currentIndex in 0 until player.mediaItemCount) {
+                        raceFallbackJob = scope.launch {
+                            val localReady = withContext(Dispatchers.IO) { isLocallyCached(currentCacheKey) }
+                            if (player.currentMediaItem != current || player.currentMediaItemIndex != currentIndex) return@launch
+                            activeTrackId = currentId
+                            activeCacheKey = currentCacheKey
+                            activePlayedFromServer = !localReady
+                            activeWasAlreadyCached = localReady
+                            activeDurationMs = player.duration.takeIf { it > 0L } ?: 0L
+                            activeMaxPositionMs = player.currentPosition.coerceAtLeast(0L)
+                            activeReachedEnd = false
+                            activeRetentionHandled = false
+                            if (localReady) {
+                                PlaybackTerminal.note("Seamless local cache: $currentCacheKey")
+                                return@launch
+                            }
+                            if (player.playbackState == Player.STATE_READY || player.isPlaying || player.currentPosition > 0L) {
+                                PlaybackTerminal.note("Seamless server stream: $currentCacheKey (already ready)")
+                                return@launch
+                            }
+                            val startedAt = SystemClock.elapsedRealtime()
+                            while (isActive) {
+                                if (player.currentMediaItem != current || player.currentMediaItemIndex != currentIndex || !player.playWhenReady) {
+                                    return@launch
+                                }
+                                if (player.playbackState == Player.STATE_READY || player.isPlaying || player.currentPosition > 0L) {
+                                    val elapsed = SystemClock.elapsedRealtime() - startedAt
+                                    PlaybackTerminal.note("Seamless server stream ready in ${elapsed}ms ($currentCacheKey)")
+                                    return@launch
+                                }
+                                if (player.playerError != null ||
+                                    SystemClock.elapsedRealtime() - startedAt >= SERVER_FIRST_BYTE_HEAD_START_MS) {
+                                    break
+                                }
+                                delay(50)
+                            }
+                            if (player.currentMediaItem == current &&
+                                player.currentMediaItemIndex == currentIndex &&
+                                player.playWhenReady &&
+                                player.playbackState != Player.STATE_READY &&
+                                !player.isPlaying &&
+                                player.currentPosition == 0L) {
+                                PlaybackTerminal.note("Server stream slow/errored on transition — falling back to race ($currentCacheKey)")
                                 val racing = current.forPlaybackRace(System.nanoTime())
                                 player.replaceMediaItem(currentIndex, racing)
                                 player.prepare()
@@ -229,10 +365,6 @@ class PlaybackService : MediaSessionService() {
                 pinAround(player)
                 val id = current.libraryId()
                 if (id != null) startHistory(player, id)
-                // Finish the song we just left. Caching the new one here fights the player for the file.
-                val left = finishedId
-                finishedId = id
-                if (left != null && left != id) cacheWhole(left)
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -244,7 +376,11 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) recommendations?.onQueueEnded(listenedSeconds)
+                if (playbackState == Player.STATE_ENDED) {
+                    activeReachedEnd = true
+                    finalizeActiveCache()
+                    recommendations?.onQueueEnded(listenedSeconds)
+                }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -252,6 +388,8 @@ class PlaybackService : MediaSessionService() {
                     recommendations?.onPlaying()
                 } else {
                     recommendations?.cancelPrepare()
+                    raceFallbackJob?.cancel()
+                    raceFallbackJob = null
                 }
             }
 
@@ -347,7 +485,11 @@ class PlaybackService : MediaSessionService() {
             var savedIndex = -2
             while (isActive) {
                 hybrid.updateBuffer(player)
-                recommendations?.tick(player.duration)
+                val currentDuration = player.duration
+                if (currentDuration > 0L) activeDurationMs = currentDuration
+                val currentPos = player.currentPosition
+                if (currentPos > activeMaxPositionMs) activeMaxPositionMs = currentPos
+                recommendations?.tick(currentDuration)
                 maybePrefetch(player)
                 val index = player.currentMediaItemIndex
                 val position = player.currentPosition
@@ -379,10 +521,52 @@ class PlaybackService : MediaSessionService() {
         preResolveJob?.cancel()
         preResolveJob = null
         preResolvingVideoId = null
+        raceFallbackJob?.cancel()
+        raceFallbackJob = null
+    }
+
+    private fun isMeteredNetwork(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        return cm.isActiveNetworkMetered
+    }
+
+    private fun finalizeActiveCache() {
+        if (activeRetentionHandled) return
+        activeRetentionHandled = true
+        val key = activeCacheKey ?: return
+        if (activeWasAlreadyCached) return
+        val metered = isMeteredNetwork()
+        val action = decideCacheRetention(
+            isMetered = metered,
+            reachedEnd = activeReachedEnd,
+            playedMs = activeMaxPositionMs,
+            durationMs = activeDurationMs,
+            playedFromServer = activePlayedFromServer
+        )
+        val pct = if (activeDurationMs > 0L) ((activeMaxPositionMs * 100L) / activeDurationMs).coerceIn(0L, 100L) else 0L
+        val netLabel = if (metered) "cellular" else "wifi"
+        when (action) {
+            CacheRetentionAction.KEEP -> {
+                PlaybackTerminal.note("Cache: KEPT ($key, $netLabel, played=$pct%).")
+            }
+            CacheRetentionAction.KEEP_AND_FINISH_SERVER -> {
+                PlaybackTerminal.note("Cache: KEPT + finishing server ($key, $netLabel, played=$pct%).")
+                val trackId = activeTrackId
+                if (!trackId.isNullOrBlank()) cacheWhole(trackId)
+            }
+            CacheRetentionAction.EVICT -> {
+                PlaybackTerminal.note("Cache: EVICTED partial ($key, $netLabel, played=$pct%).")
+                val cache = streamCache ?: return
+                scope.launch(Dispatchers.IO) {
+                    runCatching { cache.removeResource(key) }
+                }
+            }
+        }
     }
 
     private fun maybePrefetch(player: Player) {
         pinAround(player)
+        if (isMeteredNetwork()) return
         val duration = player.duration
         val remaining = if (duration == C.TIME_UNSET || duration <= 0) Long.MAX_VALUE
             else duration - player.currentPosition
@@ -463,6 +647,7 @@ class PlaybackService : MediaSessionService() {
         listenGeneration++
         listenedSeconds = 0.0
         if (id.isNullOrBlank() || id.startsWith("pending:")) return
+        if (!ServerConfig.current().connected) return
         val generation = listenGeneration
         historyJob = scope.launch { reportPlayback(player, id, generation) }
     }
@@ -507,6 +692,23 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val player = session.player
+        if (player.mediaItemCount == 0) {
+            notificationPosted = false
+            super.onUpdateNotification(session, startInForegroundRequired)
+            return
+        }
+        // Keep the media notification alive across transient IDLE/loading/error states
+        // (e.g. track switching, pending stream preparation, or race handoff) so it only
+        // disappears when the user swipes it away or clears the queue.
+        if (notificationPosted && (player.playbackState == Player.STATE_IDLE || player.playerError != null)) {
+            return
+        }
+        notificationPosted = true
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         session?.player?.let { PlaybackStore.write(this, it) }
         val player = session?.player
@@ -523,6 +725,7 @@ class PlaybackService : MediaSessionService() {
         wholeJob?.cancel()
         prefetchJob?.cancel()
         preResolveJob?.cancel()
+        raceFallbackJob?.cancel()
         historyJob?.cancel()
         session?.player?.let { PlaybackStore.write(this, it) }
         session?.run { player.release(); release() }

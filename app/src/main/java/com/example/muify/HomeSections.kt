@@ -11,15 +11,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.muify.ui.theme.MuifyColors
 import androidx.compose.ui.unit.sp
 
 @Composable
 private fun HomeSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().background(Color(0xFF38273E), RoundedCornerShape(36.dp)).padding(22.dp),
+        Modifier.fillMaxWidth().background(MuifyColors.Surface, RoundedCornerShape(36.dp)).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(title, color = Color(0xFFF9F3F8), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = MuifyColors.Foreground, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
         content()
     }
 }
@@ -31,23 +32,23 @@ fun DailyMixSection(songs: List<Song>) {
         songs.forEach { song ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(44.dp).background(Color(0xFF29192F), RoundedCornerShape(14.dp)),
+                    Modifier.size(44.dp).background(MuifyColors.Placeholder, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("♪", color = Color(0xFFE7BA7B), fontSize = 26.sp)
+                    Text("♪", color = MuifyColors.Accent, fontSize = 26.sp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(song.title, color = Color(0xFFF9F3F8), fontSize = 15.sp,
+                    Text(song.title, color = MuifyColors.Foreground, fontSize = 15.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, color = Color(0xFFBCAFC0), fontSize = 14.sp,
+                    Text(song.artist, color = MuifyColors.Muted, fontSize = 14.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = {
                     liked = if (song.id in liked) liked - song.id else liked + song.id
                 }) {
                     Text(if (song.id in liked) "♥" else "♡",
-                        color = if (song.id in liked) Color(0xFFFF9B22) else Color(0xFFBCAFC0),
+                        color = if (song.id in liked) MuifyColors.Accent else MuifyColors.Muted,
                         fontSize = 26.sp)
                 }
             }
@@ -61,16 +62,16 @@ fun ListeningSection(stats: ListeningStats) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(stats.plays to "Plays", stats.likes to "Likes", stats.songs to "Songs").forEach { (value, label) ->
                 Column(
-                    Modifier.weight(1f).background(Color(0xFF2E1D32), RoundedCornerShape(20.dp)).padding(vertical = 18.dp),
+                    Modifier.weight(1f).background(MuifyColors.Placeholder, RoundedCornerShape(20.dp)).padding(vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(value.toString(), color = Color(0xFFF9F3F8), fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text(label, color = Color(0xFFBCAFC0), fontSize = 13.sp)
+                    Text(value.toString(), color = MuifyColors.Foreground, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text(label, color = MuifyColors.Muted, fontSize = 13.sp)
                 }
             }
         }
-        Text("${stats.minutes} min heard in this version of Muify.", color = Color(0xFFBCAFC0), fontSize = 14.sp)
-        Text("Statistics", color = Color(0xFFE7BA7B), fontSize = 14.sp)
+        Text("${stats.minutes} min heard in this version of Muify.", color = MuifyColors.Muted, fontSize = 14.sp)
+        Text("Statistics", color = MuifyColors.Accent, fontSize = 14.sp)
     }
 }
 

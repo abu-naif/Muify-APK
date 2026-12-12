@@ -24,13 +24,14 @@ import coil.compose.AsyncImage
 import java.text.DateFormat
 import java.util.Date
 
-private val ink = Color(0xFF0B0610)
-private val card = Color(0xFF1C121C)
-private val paper = Color(0xFFF7F2F6)
-private val mist = Color(0xFFA898A8)
-private val gold = Color(0xFFFF6B9D)
-private val accent = Color(0xFFFF2D78)
-private val menu = Color(0xFF24141F)
+import com.example.muify.ui.theme.MuifyColors
+private val ink = MuifyColors.Background
+private val card = MuifyColors.Surface
+private val paper = MuifyColors.Foreground
+private val mist = MuifyColors.Muted
+private val gold = MuifyColors.Accent
+private val accent = MuifyColors.Accent
+private val menu = MuifyColors.OverflowMenu
 
 @Composable
 fun ProfileMenu(
@@ -44,20 +45,38 @@ fun ProfileMenu(
     jamLabel: String = "Jam session"
 ) {
     val user = account?.user
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
-            .width(268.dp)
-            .muifyGlass(RoundedCornerShape(22.dp))
-            .padding(16.dp)
+            .width(228.dp)
+            .clip(shape)
+            .background(menu)
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Text(user?.displayName.orEmpty(), color = paper, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("@${user?.username.orEmpty()}", color = mist, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(
+            user?.displayName.orEmpty(),
+            color = paper,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            "@${user?.username.orEmpty()}",
+            color = mist,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp)
+        )
         if (user?.isPremium() == true) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             PremiumBadge()
         }
-        Column(Modifier.padding(top = 12.dp).fillMaxWidth().border(0.dp, Color.Transparent)) {
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Column(Modifier.padding(top = 10.dp).fillMaxWidth()) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            Spacer(Modifier.height(4.dp))
             if (onJam != null) MenuRow(jamLabel, onJam)
             MenuRow("Profile", onProfile)
             MenuRow("Account & membership", onAccount)
@@ -72,8 +91,13 @@ private fun MenuRow(label: String, onClick: () -> Unit, color: Color = paper) {
     Text(
         label,
         color = color,
-        fontSize = 15.sp,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp)
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 11.dp)
     )
 }
 
@@ -108,9 +132,9 @@ fun ProfilePage(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), Color(0xFF3A2A32))
-            StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), Color(0xFF24383A))
-            StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), Color(0xFF3A2A32))
+            StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), MuifyColors.ProfileStatTile)
+            StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), MuifyColors.ProfileStatTile)
+            StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), MuifyColors.ProfileStatTile)
         }
         ActionRow("Settings", onSettings)
         ActionRow("Listening history", onHistory)
@@ -187,7 +211,8 @@ fun SettingsPage(
     onProfile: () -> Unit,
     onSave: (String, Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverSection: @Composable () -> Unit = {}
 ) {
     val user = settings?.user ?: account?.user
     val savedName = user?.displayName.orEmpty()
@@ -204,6 +229,7 @@ fun SettingsPage(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Settings", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+        serverSection()
         MembershipCard(user)
         Text(
             "Account & membership details  →",
@@ -272,8 +298,8 @@ fun SettingsPage(
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = accent,
-                contentColor = Color.White,
-                disabledContainerColor = Color(0xFF2A2430),
+                contentColor = Color.Black,
+                disabledContainerColor = MuifyColors.Placeholder,
                 disabledContentColor = mist
             )
         ) { Text(if (saving) "Saving…" else "Save", fontWeight = FontWeight.SemiBold) }
@@ -318,7 +344,7 @@ fun HistoryPage(
                     model = event.track.artworkUrl,
                     contentDescription = event.track.title,
                     imageLoader = loader ?: coil.Coil.imageLoader(androidx.compose.ui.platform.LocalContext.current),
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1524)),
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(MuifyColors.Placeholder),
                     contentScale = ContentScale.Crop
                 )
                 Spacer(Modifier.width(12.dp))
