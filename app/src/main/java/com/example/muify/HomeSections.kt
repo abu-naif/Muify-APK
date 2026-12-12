@@ -70,7 +70,7 @@ fun ListeningSection(stats: ListeningStats) {
                 }
             }
         }
-        Text("${stats.minutes} min heard in this version of Muify.", color = MuifyColors.Muted, fontSize = 14.sp)
+        Text("${stats.minutes} min heard in this version of Reso.", color = MuifyColors.Muted, fontSize = 14.sp)
         Text("Statistics", color = MuifyColors.Accent, fontSize = 14.sp)
     }
 }

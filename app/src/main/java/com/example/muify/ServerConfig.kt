@@ -29,7 +29,7 @@ data class ServerSettings(val mode: ServerMode = ServerMode.UNSET, val url: Stri
 }
 
 /** Thrown instead of making a request when no Muify server is configured. */
-class NoServerException : IOException("Not connected to a Muify server.")
+class NoServerException : IOException("Not connected to a Reso server.")
 
 /**
  * The user-chosen Muify server address and run mode. Kept in its own preferences file so
@@ -114,7 +114,7 @@ object ServerConfig {
                         val json = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
                         val accepted = json != null && (it.isSuccessful || it.code == 401 || it.code == 403)
                         if (accepted) Result.success(Unit)
-                        else Result.failure(IOException("${url.host} did not answer like a Muify server (HTTP ${it.code})."))
+                        else Result.failure(IOException("${url.host} did not answer like a Reso server (HTTP ${it.code})."))
                     }
                     if (!continuation.isActive) return
                     result.fold({ continuation.resume(Unit) }, { continuation.resumeWithException(it) })

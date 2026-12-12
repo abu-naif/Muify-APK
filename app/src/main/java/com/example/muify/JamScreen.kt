@@ -42,7 +42,7 @@ private val jamRaised = Color(0xFF251D31)
 private val jamPaper = MuifyColors.Foreground
 private val jamMist = MuifyColors.Muted
 private val jamAccent = MuifyColors.Accent
-private val jamPinkSoft = Color(0xFFFF7BC0)
+private val jamPinkSoft = Color(0xFFE85AA8)
 
 @Composable
 fun JamPage(
@@ -206,7 +206,7 @@ fun JamPage(
                             enabled = !state.busy,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = jamAccent, contentColor = Color.Black)
+                            colors = ButtonDefaults.buttonColors(containerColor = jamAccent, contentColor = Color.White)
                         ) {
                             Text(
                                 if (state.busy) "Starting Jam…" else "Start a Jam",
@@ -308,7 +308,7 @@ fun JamPage(
                                     ) {
                                         Text(
                                             member.displayName.trim().take(1).uppercase().ifEmpty { "M" },
-                                            color = if (member.isHost) Color.Black else jamPaper,
+                                            color = if (member.isHost) Color.White else jamPaper,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -341,7 +341,7 @@ fun JamPage(
                                         val link = shareLink(room.code)
                                         val share = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, "Join my Muify Jam (${room.code}): $link")
+                                            putExtra(Intent.EXTRA_TEXT, "Join my Reso Jam (${room.code}): $link")
                                         }
                                         context.startActivity(Intent.createChooser(share, "Invite to Jam"))
                                     },
@@ -360,7 +360,7 @@ fun JamPage(
                                     .background(Color.White.copy(alpha = 0.12f))
                                     .clickable {
                                         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                                            ClipData.newPlainText("Muify Jam Code", room.code)
+                                            ClipData.newPlainText("Reso Jam Code", room.code)
                                         )
                                         copiedNotice = true
                                     },
@@ -410,7 +410,7 @@ fun JamPage(
                                     checked = room.guestsCanControl,
                                     onCheckedChange = { onToggleGuestControl() },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.Black,
+                                        checkedThumbColor = Color.White,
                                         checkedTrackColor = jamAccent
                                     )
                                 )
@@ -431,9 +431,9 @@ fun JamPage(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Add songs from Search", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Add songs from Search", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 

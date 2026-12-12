@@ -124,7 +124,7 @@ fun LibraryScreen(
             ) {
                 Text(
                     profileInitial.ifBlank { "M" },
-                    color = Color.Black,
+                    color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -176,7 +176,7 @@ fun LibraryScreen(
                     ) {
                         Text(
                             state.openedTitle.orEmpty(),
-                            color = Color.Black,
+                            color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -210,7 +210,7 @@ fun LibraryScreen(
                     ) {
                         Text(
                             activeFilter,
-                            color = Color.Black,
+                            color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1

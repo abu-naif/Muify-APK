@@ -49,7 +49,7 @@ data class AuthConfig(
 )
 data class MuifyUser(
     val id: String, val username: String, val displayName: String, val role: String,
-    val email: String, val subscription: Membership?
+    val email: String, val subscription: Membership?, val avatarUrl: String = ""
 ) {
     fun isPremium(): Boolean = true
 }
@@ -263,6 +263,21 @@ class HomeRepository(context: Context? = null) {
         }
         return payload["favourite"]?.jsonPrimitive?.booleanOrNull
             ?: throw IOException("The server did not confirm the favourite change.")
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String) {
+        request("/api/account/password", buildJsonObject {
+            put("currentPassword", currentPassword)
+            put("newPassword", newPassword)
+        })
+    }
+
+    suspend fun uploadAvatar(imageBytes: ByteArray): MuifyUser {
+        val b64 = android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP)
+        val payload = request("/api/account/avatar", buildJsonObject {
+            put("imageBase64", b64)
+        })
+        return parseUser(payload.getValue("user").jsonObject)
     }
 
     suspend fun library(): ServerLibrary = withContext(Dispatchers.Default) {
@@ -700,6 +715,13 @@ class HomeRepository(context: Context? = null) {
 
     private fun parseUser(user: JsonObject): MuifyUser {
         val subscription = user["subscription"] as? JsonObject
+        val rawAvatar = user.text("avatarUrl").orEmpty()
+        val resolvedAvatar = when {
+            rawAvatar.isBlank() -> ""
+            rawAvatar.startsWith("http://") || rawAvatar.startsWith("https://") -> rawAvatar
+            rawAvatar.startsWith("/") -> "${ServerConfig.baseUrl()?.toString()?.trimEnd('/').orEmpty()}$rawAvatar"
+            else -> rawAvatar
+        }
         return MuifyUser(
             user.getValue("id").jsonPrimitive.content,
             user.text("username").orEmpty(),
@@ -718,7 +740,8 @@ class HomeRepository(context: Context? = null) {
                     (it["requested_at"] as? JsonPrimitive)?.doubleOrNull,
                     (it["retry_at"] as? JsonPrimitive)?.doubleOrNull
                 )
-            }
+            },
+            resolvedAvatar
         )
     }
 

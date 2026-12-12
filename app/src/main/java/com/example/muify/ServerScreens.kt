@@ -55,7 +55,7 @@ fun ServerModeChoiceScreen(
     modifier: Modifier = Modifier
 ) {
     SetupColumn(modifier) {
-        Text("Muify", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("Reso", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
         Text("How do you want to listen?", color = paper, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, lineHeight = 36.sp)
         Spacer(Modifier.height(10.dp))
@@ -63,7 +63,7 @@ fun ServerModeChoiceScreen(
         Spacer(Modifier.height(28.dp))
         ChoiceCard(
             icon = Icons.Outlined.Dns,
-            title = "Use my Muify server",
+            title = "Use my Reso server",
             body = "Sign in to your server for your library, playlists, favourites, history and recommendations.",
             onClick = onUseServer
         )
@@ -128,13 +128,13 @@ fun ServerAddressScreen(
             }
             Spacer(Modifier.height(16.dp))
         } else {
-            Text("Muify", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Reso", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(28.dp))
         }
         Text("Server address", color = paper, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         Text(
-            "Enter the address of your Muify server. You will sign in on the next screen.",
+            "Enter the address of your Reso server. You will sign in on the next screen.",
             color = mist, fontSize = 15.sp, lineHeight = 21.sp
         )
         Spacer(Modifier.height(24.dp))
@@ -262,7 +262,7 @@ internal fun StandaloneHomePanel(onSearch: () -> Unit, onConnect: () -> Unit) {
             Text("No server connected", color = paper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
         Text(
-            "Search for any song and it plays directly on this phone. Connect a Muify server for your library, favourites, history and recommendations.",
+            "Search for any song and it plays directly on this phone. Connect a Reso server for your library, favourites, history and recommendations.",
             color = mist, fontSize = 14.sp, lineHeight = 20.sp
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

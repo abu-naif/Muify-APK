@@ -1155,7 +1155,7 @@ private fun SearchResultRow(
                 Icon(
                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = if (isPlaying) Color.Black else browseText,
+                    tint = if (isPlaying) Color.White else browseText,
                     modifier = Modifier.size(18.dp)
                 )
             }

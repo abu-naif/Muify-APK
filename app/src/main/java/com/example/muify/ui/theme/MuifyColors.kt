@@ -3,8 +3,8 @@ package com.example.muify.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Muify Color Tokens — Custom Mix (Deep Punchy Dark)
- * Top: #47122D | Bottom: #000000 | Accent: #FF2E93
+ * Reso Color Tokens — Deep Punchy Dark
+ * Top: #47122D | Bottom: #000000 | Accent: #B31072
  */
 object MuifyColors {
     // 1. Core Bottom Canvas & Docked Chrome (Deep Punchy OLED Dark)
@@ -30,8 +30,8 @@ object MuifyColors {
     )
 
     // 3. Accent & Foreground
-    val Accent = Color(0xFFFF2E93)
-    val OnAccent = Color(0xFF000000)
+    val Accent = Color(0xFFB31072)
+    val OnAccent = Color(0xFFFFFFFF)
     val Foreground = Color(0xFFFFFFFF)
     val Muted = Color(0xFFCECECE)
 

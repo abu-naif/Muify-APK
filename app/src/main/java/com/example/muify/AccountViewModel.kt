@@ -100,6 +100,46 @@ class AccountViewModel : ViewModel() {
         }
     }
 
+    fun changePassword(currentPassword: String, newPassword: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            mutableState.update { it.copy(saving = true, message = null, error = null) }
+            try {
+                withContext(Dispatchers.IO) { repository.changePassword(currentPassword, newPassword) }
+                mutableState.update { it.copy(saving = false, message = "Password updated.") }
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(saving = false, error = e.message ?: "Could not update password.")
+                }
+            }
+        }
+    }
+
+    fun uploadAvatar(imageBytes: ByteArray) {
+        viewModelScope.launch {
+            mutableState.update { it.copy(saving = true, message = null, error = null) }
+            try {
+                val user = withContext(Dispatchers.IO) { repository.uploadAvatar(imageBytes) }
+                mutableState.update { current ->
+                    current.copy(
+                        saving = false,
+                        message = "Profile picture updated.",
+                        account = current.account?.copy(user = user),
+                        settings = current.settings?.copy(user = user)
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(saving = false, error = e.message ?: "Could not update profile picture.")
+                }
+            }
+        }
+    }
+
     fun saveSettings(displayName: String, autoDownload: Boolean) {
         viewModelScope.launch {
             mutableState.update { it.copy(saving = true, message = null, error = null) }

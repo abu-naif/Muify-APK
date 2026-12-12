@@ -358,10 +358,7 @@ fun RecentlyPlayedPage(
 ) {
     val context = LocalContext.current
     val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
-    Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) {
-            Text("←  Back", color = pink)
-        }
+    Column(modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text("Recently Played", color = paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))
         if (tracks.isEmpty()) {
@@ -785,7 +782,7 @@ fun AlbumDetailPage(
                         Icon(
                             Icons.Filled.PlayArrow,
                             contentDescription = "Play album",
-                            tint = Color.Black,
+                            tint = Color.White,
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -901,10 +898,7 @@ fun BrowseGenresPage(
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) {
-            Text("←  Back", color = pink)
-        }
+    Column(modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             HomeGenres(onPick = onPick, genres = allGenres, modifier = Modifier.fillMaxWidth())
         }
@@ -1127,12 +1121,12 @@ private fun RecommendedCard(
                     Icon(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = null,
-                        tint = Color.Black,
+                        tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         if (isPlaying) "Pause" else "Play",
-                        color = Color.Black,
+                        color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1361,7 +1355,7 @@ private fun HomeTrackRow(
             Icon(
                 if (isPlaying) Icons.Filled.Pause else Icons.Outlined.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = if (isPlaying) Color.Black else paper,
+                tint = if (isPlaying) Color.White else paper,
                 modifier = Modifier.size(18.dp)
             )
         }

@@ -585,7 +585,12 @@ fun MuifyApp(
                     onAskLogout = accountModel::askLogout,
                     onStay = accountModel::staySignedIn,
                     onLogout = { accountModel.logout(leaveAccount) },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    loader = playerModel.imageLoader,
+                    saving = accountState.saving,
+                    message = accountState.message,
+                    error = accountState.error,
+                    onUploadAvatar = accountModel::uploadAvatar
                 )
                 "settings" -> Column(Modifier.fillMaxSize()) {
                     Box(Modifier.padding(horizontal = 16.dp)) {
@@ -618,6 +623,7 @@ fun MuifyApp(
                     error = accountState.error,
                     onBack = ::goBack,
                     onSave = accountModel::saveAccount,
+                    onChangePassword = accountModel::changePassword,
                     modifier = Modifier.fillMaxSize()
                 )
                 "history" -> HistoryPage(
@@ -718,7 +724,7 @@ fun MuifyApp(
                 } else if (selectedTab == 2 && !server.connected) {
                     ServerRequiredScreen(
                         title = "Library needs a server",
-                        body = "Your songs, playlists and favourites are stored on your Muify server. Connect one to see them here.",
+                        body = "Your songs, playlists and favourites are stored on your Reso server. Connect one to see them here.",
                         onConnect = openServerEditor,
                         modifier = Modifier.fillMaxSize(),
                         header = {
@@ -832,8 +838,7 @@ fun MuifyApp(
                 onAccount = { openPlace(selectedTab, "account") },
                 onSettings = { openPlace(selectedTab, "settings") },
                 onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
-                onJam = { menuOpen = false; jamSheetOpen = true },
-                jamLabel = jamState.room?.let { "Jam · ${it.code} (${it.participantCount})" } ?: "Jam session"
+                loader = playerModel.imageLoader
             )
         }
     }
@@ -1171,9 +1176,9 @@ fun MuifyApp(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Accent,
-                            contentColor = Color.Black,
+                            contentColor = Color.White,
                             disabledContainerColor = Accent.copy(alpha = 0.35f),
-                            disabledContentColor = Color.Black.copy(alpha = 0.6f)
+                            disabledContentColor = Color.White.copy(alpha = 0.6f)
                         ),
                         onClick = {
                             createPlaylistBusy = true
@@ -1296,13 +1301,16 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
             Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onHome),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            MuifyLogo(Modifier.size(28.dp))
-            Spacer(Modifier.width(8.dp))
+            Image(
+                painter = painterResource(R.drawable.reso_wordmark_r),
+                contentDescription = "R",
+                modifier = Modifier.size(21.dp)
+            )
             Text(
-                text = "Muify",
-                fontSize = 20.sp,
+                text = "eso",
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
+                letterSpacing = (-0.5).sp,
                 color = Foreground
             )
         }
@@ -1694,9 +1702,9 @@ private fun BounceNavItem(
 @Composable
 fun MuifyLogo(modifier: Modifier = Modifier) {
     Image(
-        painter = painterResource(R.drawable.muify_mark),
-        contentDescription = "Muify",
-        modifier = modifier
+        painter = painterResource(R.drawable.muify_icon),
+        contentDescription = "Reso",
+        modifier = modifier.clip(RoundedCornerShape(7.dp))
     )
 }
 

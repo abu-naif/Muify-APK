@@ -409,7 +409,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val track = mutableState.value.track ?: return
         if (mutableState.value.favouriteBusy) return
         if (!ServerConfig.current().connected) {
-            mutableState.value = mutableState.value.copy(message = "Connect a Muify server to save favourites.")
+            mutableState.value = mutableState.value.copy(message = "Connect a Reso server to save favourites.")
             return
         }
         val mediaKey = item.mediaId
@@ -476,7 +476,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         if (!ServerConfig.current().connected || track.id.isBlank()) {
             mutableState.value = mutableState.value.copy(
                 message = if (ServerConfig.current().connected) "This song is not in your library yet."
-                else "Connect a Muify server to save songs on this device."
+                else "Connect a Reso server to save songs on this device."
             )
             return
         }

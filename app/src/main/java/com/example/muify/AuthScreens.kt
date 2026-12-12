@@ -113,7 +113,7 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, registrati
         Column(
             Modifier.fillMaxSize().padding(horizontal = 28.dp).padding(top = 28.dp, bottom = 20.dp)
         ) {
-            Text("Muify", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Reso", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
             Spacer(Modifier.weight(1f))
@@ -145,7 +145,7 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, registrati
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Get Started", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text("Get Started", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -160,7 +160,7 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, registrati
             ) {
                 Text(
                     "Log In",
-                    color = if (registrationEnabled) paper else Color.Black,
+                    color = if (registrationEnabled) paper else Color.White,
                     fontWeight = if (registrationEnabled) FontWeight.Medium else FontWeight.SemiBold,
                     fontSize = 16.sp
                 )
@@ -185,7 +185,7 @@ private val welcomePages = listOf(
     WelcomeCopy(
         "Search once,",
         "keep it here.",
-        "Find a song and Muify stores it for the next time you press play."
+        "Find a song and Reso stores it for the next time you press play."
     )
 )
 
@@ -255,7 +255,7 @@ private fun AuthCard(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Muify", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Reso", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             if (signup && !authConfig.registrationEnabled) {
                 Text("Sign-up disabled", color = paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -284,7 +284,7 @@ private fun AuthCard(
             Text(
                 if (signup) {
                     if (authConfig.firstUser) "The first account created on this server becomes the administrator."
-                    else "A private shelf on this Muify server."
+                    else "A private shelf on this Reso server."
                 } else "Sign in to your music on this server.",
                 color = mist,
                 fontSize = 14.sp,

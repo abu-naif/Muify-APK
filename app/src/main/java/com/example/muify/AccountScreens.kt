@@ -1,5 +1,9 @@
 package com.example.muify
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,12 +14,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import java.io.ByteArrayOutputStream
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,11 +56,12 @@ fun ProfileSidebarDrawer(
     onSettings: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
-    onJam: (() -> Unit)? = null,
-    jamLabel: String = "Jam session"
+    loader: ImageLoader? = null
 ) {
     val user = account?.user
-    val initial = user?.displayName?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }
+    val initial = user?.displayName?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "R" }
+    val avatarUrl = user?.avatarUrl.orEmpty()
+    val context = LocalContext.current
     Column(
         modifier
             .fillMaxHeight()
@@ -79,12 +87,22 @@ fun ProfileSidebarDrawer(
                 Modifier.size(48.dp).clip(CircleShape).background(accent),
                 contentAlignment = Alignment.Center
             ) {
-                Text(initial, color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                if (avatarUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = "Profile picture",
+                        imageLoader = loader ?: coil.Coil.imageLoader(context),
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Text(initial, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    user?.displayName.orEmpty().ifBlank { "Muify" },
+                    user?.displayName.orEmpty().ifBlank { "Reso" },
                     color = paper,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -98,7 +116,6 @@ fun ProfileSidebarDrawer(
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         Spacer(Modifier.height(12.dp))
         DrawerRow(Icons.Outlined.History, "Recents", onHistory)
-        if (onJam != null) DrawerRow(Icons.Outlined.Group, jamLabel, onJam)
         DrawerRow(Icons.Outlined.Person, "Account", onAccount)
         DrawerRow(Icons.Outlined.Settings, "Settings and privacy", onSettings)
         Spacer(Modifier.height(12.dp))
@@ -131,11 +148,9 @@ fun ProfileMenu(
     onAccount: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit,
-    modifier: Modifier = Modifier,
-    onJam: (() -> Unit)? = null,
-    jamLabel: String = "Jam session"
+    modifier: Modifier = Modifier
 ) {
-    ProfileSidebarDrawer(account, onProfile, onProfile, onAccount, onSettings, onLogout, modifier, onJam, jamLabel)
+    ProfileSidebarDrawer(account, onProfile, onProfile, onAccount, onSettings, onLogout, modifier)
 }
 
 @Composable
@@ -162,19 +177,107 @@ fun ProfilePage(
     onAskLogout: () -> Unit,
     onStay: () -> Unit,
     onLogout: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    loader: ImageLoader? = null,
+    saving: Boolean = false,
+    message: String? = null,
+    error: String? = null,
+    onUploadAvatar: ((ByteArray) -> Unit)? = null
 ) {
     val user = account?.user
+    val context = LocalContext.current
+    val avatarUrl = user?.avatarUrl.orEmpty()
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null || onUploadAvatar == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
+            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching
+            val maxDim = 512
+            val scale = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height).coerceAtLeast(1))
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    bmp,
+                    (bmp.width * scale).toInt().coerceAtLeast(1),
+                    (bmp.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else bmp
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            onUploadAvatar(out.toByteArray())
+        }
+    }
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Box(
-            Modifier.size(72.dp).background(accent, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(user?.displayName?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(
+                Modifier
+                    .size(84.dp)
+                    .clickable(enabled = !saving && onUploadAvatar != null) { pickPhoto.launch("image/*") }
+            ) {
+                Box(
+                    Modifier.fillMaxSize().clip(CircleShape).background(accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (avatarUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = avatarUrl,
+                            contentDescription = "Profile picture",
+                            imageLoader = loader ?: coil.Coil.imageLoader(context),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Text(
+                            user?.displayName?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "R" },
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (onUploadAvatar != null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(MuifyColors.Surface)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.CameraAlt,
+                            contentDescription = "Change profile picture",
+                            tint = paper,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+            if (onUploadAvatar != null) {
+                Box(
+                    Modifier
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable(enabled = !saving) { pickPhoto.launch("image/*") }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (saving) "Uploading…" else "Edit photo",
+                        color = paper,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
+        message?.let { Text(it, color = gold, fontSize = 13.sp) }
+        error?.let { Text(it, color = gold, fontSize = 13.sp) }
         Text(user?.displayName.orEmpty(), color = paper, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("@${user?.username.orEmpty()}", color = mist, fontSize = 14.sp)
@@ -184,23 +287,7 @@ fun ProfilePage(
             StatTile("${account?.likes ?: 0} Likes", Modifier.weight(1f), MuifyColors.ProfileStatTile)
             StatTile("${account?.plays ?: 0} Plays", Modifier.weight(1f), MuifyColors.ProfileStatTile)
         }
-        ActionRow("Settings", onSettings)
         ActionRow("Listening history", onHistory)
-        if (!confirmLogout) {
-            ActionRow("Log out", onAskLogout)
-        } else {
-            Text("Log out of Muify on this device?", color = paper, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    Modifier.height(40.dp).muifyGlass(RoundedCornerShape(20.dp)).clickable(onClick = onStay).padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.Center
-                ) { Text("Stay", color = paper) }
-                Box(
-                    Modifier.height(40.dp).muifyGlass(RoundedCornerShape(20.dp)).clickable(onClick = onLogout).padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.Center
-                ) { Text("Log out", color = paper) }
-            }
-        }
     }
 }
 
@@ -212,21 +299,26 @@ fun AccountPage(
     error: String?,
     onBack: () -> Unit,
     onSave: (String, String) -> Unit,
+    onChangePassword: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val user = account?.user
     var name by remember(user?.id, user?.displayName) { mutableStateOf(user?.displayName.orEmpty()) }
     var email by remember(user?.id, user?.email) { mutableStateOf(user?.email.orEmpty()) }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var pwError by remember { mutableStateOf<String?>(null) }
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(bottom = LocalShellClearance.current),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) {
-            Text("←  Back", color = gold)
-        }
-        Text("Your account", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+        Text("Your account", color = paper, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(card).padding(18.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(card).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Display name", color = mist, fontSize = 14.sp)
@@ -244,7 +336,63 @@ fun AccountPage(
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White)
             ) { Text(if (saving) "Saving…" else "Save account", fontWeight = FontWeight.SemiBold) }
         }
+
+        // Change password section
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(card).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Change password", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Current password", color = mist, fontSize = 13.sp)
+            PasswordField(currentPassword) { currentPassword = it; pwError = null }
+            Text("New password", color = mist, fontSize = 13.sp)
+            PasswordField(newPassword) { newPassword = it; pwError = null }
+            Text("Confirm new password", color = mist, fontSize = 13.sp)
+            PasswordField(confirmPassword) { confirmPassword = it; pwError = null }
+            pwError?.let { Text(it, color = gold, fontSize = 13.sp) }
+            Button(
+                onClick = {
+                    when {
+                        newPassword.length < 8 -> pwError = "Use at least 8 characters for the new password."
+                        newPassword != confirmPassword -> pwError = "New passwords do not match."
+                        else -> {
+                            pwError = null
+                            onChangePassword(currentPassword, newPassword) {
+                                currentPassword = ""
+                                newPassword = ""
+                                confirmPassword = ""
+                            }
+                        }
+                    }
+                },
+                enabled = !saving && currentPassword.isNotEmpty() && newPassword.isNotEmpty() && confirmPassword.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White)
+            ) { Text(if (saving) "Updating…" else "Update password", fontWeight = FontWeight.SemiBold) }
+        }
     }
+}
+
+@Composable
+private fun PasswordField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = paper,
+            unfocusedTextColor = paper,
+            focusedContainerColor = ink,
+            unfocusedContainerColor = ink,
+            focusedBorderColor = accent,
+            unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+            cursorColor = accent
+        )
+    )
 }
 
 @Composable
@@ -261,51 +409,15 @@ fun SettingsPage(
     modifier: Modifier = Modifier,
     serverSection: @Composable () -> Unit = {}
 ) {
-    val user = settings?.user ?: account?.user
-    val savedName = user?.displayName.orEmpty()
-    val savedAuto = settings?.autoDownload ?: account?.autoDownload ?: true
-    var name by remember(user?.id, savedName) { mutableStateOf(savedName) }
-    var auto by remember(savedAuto) { mutableStateOf(savedAuto) }
-    val dirty = name != savedName || auto != savedAuto
-    Column(modifier) {
     Column(
-        Modifier
-            .weight(1f)
+        modifier
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(16.dp)
+            .padding(bottom = LocalShellClearance.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Settings", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+        Text("Settings and privacy", color = paper, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         serverSection()
-        Text(
-            "Account details  →",
-            color = gold,
-            fontSize = 14.sp,
-            modifier = Modifier.clickable(onClick = onAccount)
-        )
-        Text("Display name", color = mist, fontSize = 14.sp)
-        AccountField(name) { if (it.length <= 40) name = it }
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(card).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Download when you press play", color = paper, fontWeight = FontWeight.Medium)
-                Text("Songs already stored play immediately.", color = mist, fontSize = 13.sp)
-            }
-            Checkbox(
-                checked = auto,
-                onCheckedChange = { auto = it },
-                colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color.White, uncheckedColor = mist)
-            )
-        }
-        settings?.let { info ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(card).padding(16.dp)) {
-                Text("${formatBytes(info.musicBytes)} of music stored", color = mist, fontSize = 14.sp)
-                Text("${info.storedTracks} / ${info.maxTracks} songs", color = mist, fontSize = 14.sp)
-                Text("${formatBytes(info.diskFree)} free of ${formatBytes(info.diskTotal)}", color = mist, fontSize = 14.sp)
-            }
-        }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(card).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -318,7 +430,7 @@ fun SettingsPage(
             Button(
                 onClick = onCheckUpdate,
                 enabled = !saving,
-                modifier = Modifier.fillMaxWidth().height(40.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White.copy(alpha = 0.08f),
@@ -328,33 +440,6 @@ fun SettingsPage(
                 )
             ) { Text(if (saving) "Checking…" else "Check for update", fontSize = 14.sp) }
         }
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 12.dp + LocalShellClearance.current),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Button(
-            onClick = { onSave(name, auto) },
-            enabled = !saving && dirty && name.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = accent,
-                contentColor = Color.Black,
-                disabledContainerColor = MuifyColors.Placeholder,
-                disabledContentColor = mist
-            )
-        ) { Text(if (saving) "Saving…" else "Save", fontWeight = FontWeight.SemiBold) }
-        Text(
-            "Profile",
-            color = gold,
-            modifier = Modifier.clickable(onClick = onProfile).padding(8.dp)
-        )
-    }
     }
 }
 
@@ -369,11 +454,10 @@ fun HistoryPage(
     loader: ImageLoader? = null
 ) {
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier.verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = LocalShellClearance.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) { Text("←  Back", color = gold) }
-        Text("Listening history", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+        Text("Listening history", color = paper, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         error?.let { Text(it, color = gold) }
         if (loading && history.isEmpty()) {
             Text("Loading your plays…", color = mist)
