@@ -754,7 +754,7 @@ fun MuifyApp(
                     ConnectedHomeScreen(
                         Modifier.fillMaxSize(), homeModel, playerModel.imageLoader,
                         playerModel::play, listState = homeListState, onSearch = openSearch,
-                        onProfile = toggleMenu, premium = premium, profileInitial = profileInitial,
+                        onProfile = toggleMenu, premium = premium, profileInitial = profileInitial, avatarUrl = user?.avatarUrl,
                         onHome = { openPlace(0, null) },
                         onOpenLibrary = { label ->
                             libraryCategory = label
@@ -1370,7 +1370,7 @@ private fun PlayerHost(
 }
 
 @Composable
-fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Unit = {}, premium: Boolean = true, onHome: () -> Unit = {}, onBell: (() -> Unit)? = null, showSearchIcon: Boolean = true, linkLabel: String? = null, onLink: (() -> Unit)? = null) {
+fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Unit = {}, premium: Boolean = true, onHome: () -> Unit = {}, onBell: (() -> Unit)? = null, showSearchIcon: Boolean = true, linkLabel: String? = null, onLink: (() -> Unit)? = null, avatarUrl: String? = null, avatarLoader: coil.ImageLoader? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1391,6 +1391,15 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp
             )
+            if (!avatarUrl.isNullOrBlank() && avatarLoader != null) {
+                coil.compose.AsyncImage(
+                    model = avatarUrl,
+                    imageLoader = avatarLoader,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         if (linkLabel != null && onLink != null) {

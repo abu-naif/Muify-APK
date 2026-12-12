@@ -144,14 +144,15 @@ fun ConnectedHomeScreen(
     onConnectServer: () -> Unit = {},
     playingTrack: HomeTrack? = null,
     isPlaying: Boolean = false,
-    onTogglePlay: () -> Unit = {}
+    onTogglePlay: () -> Unit = {},
+    avatarUrl: String? = null
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     HomeContent(
         state, loader, onPlay, model::signIn, model::refresh, model::toggleFavourite,
         modifier, listState, onSearch, onProfile, premium, profileInitial, onOpenLibrary, onHome,
         onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum, standalone, onConnectServer,
-        model::toggleFavouriteTrack, playingTrack, isPlaying, onTogglePlay
+        model::toggleFavouriteTrack, playingTrack, isPlaying, onTogglePlay, avatarUrl
     )
 }
 
@@ -182,7 +183,8 @@ internal fun HomeContent(
     onFavouriteTrack: ((HomeTrack) -> Unit)? = null,
     playingTrack: HomeTrack? = null,
     isPlaying: Boolean = false,
-    onTogglePlay: () -> Unit = {}
+    onTogglePlay: () -> Unit = {},
+    avatarUrl: String? = null
 ) {
     val data = state.data
     val currentOnPlay by rememberUpdatedState(onPlay)
@@ -229,7 +231,7 @@ internal fun HomeContent(
             val initial = profileInitial?.takeIf { it.isNotBlank() }
                 ?: data?.name?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }
             Box(Modifier.padding(horizontal = 16.dp)) {
-                Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = false)
+                Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = false, avatarUrl = avatarUrl, avatarLoader = loader)
             }
         }
         if (state.error != null && !state.needsSignIn) {

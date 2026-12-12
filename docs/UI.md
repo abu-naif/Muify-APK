@@ -11,7 +11,7 @@ All screens consume centralized color tokens from [`MuifyColors`](../app/src/mai
 - **Edge-to-edge (`MainActivity.kt`)**: Calls `enableEdgeToEdge` with `SystemBarStyle.dark(Color.TRANSPARENT)` for the status bar and `SystemBarStyle.dark(0xFF0B0810)` for the navigation bar.
 - **Single inset + docked bottom shell model**:
   - Root `MuifyApp` draws `muifyTopWashBackground(...)` behind the entire viewport, then applies `statusBarsPadding()` and horizontal `WindowInsets.safeDrawing` to the content layer.
-  - `MiniPlayer` and `BottomNavigation` are **full-width docked bars** aligned to `BottomCenter`. Their combined measured height is published through `LocalShellClearance`, and scrollable screens pad their bottom by `LocalShellClearance.current`.
+  - `MiniPlayer` is an inset floating card above the bottom navigation; `BottomNavigation` is aligned to `BottomCenter`. Their combined measured height is published through `LocalShellClearance`, and scrollable screens pad their bottom by `LocalShellClearance.current`.
   - `ExpandedPlayer` and `MorphingPlayerArtwork` are **pre-composed in the root overlay** (not a separate `Dialog`) and positioned off-screen (`translationY = 10000f, alpha = 0f`) when collapsed so they intercept zero touches and open with zero frame-1 mount hitch. `ExpandedPlayer` extends edge-to-edge behind the status bar and applies `statusBarsPadding()` to its floating header and `navigationBarsPadding()` to its bottom controls / Up Next sheet.
 
 ---
@@ -83,7 +83,7 @@ Uses Material 3 default system sans-serif typography.
     - **Library**: `40.dp` circular `Icons.Outlined.Search` icon beside the profile avatar (`showSearchIcon = true`, matching header style).
     - **Downloads & Settings**: `"Search"` text link (`12.sp`, `#CECECE`).
   - **Profile avatar**: `30.dp` circle, fill `MuifyColors.Accent` (`#FF2E93`) if `premium` else `MuifyColors.Placeholder`, centered initial (`13.sp` Bold `#000000` when premium, else `#FFFFFF`).
-- `ProfileMenu` (`AccountScreens.kt`): `228.dp` wide, solid opaque `#120E18` (`MuifyColors.OverflowMenu`) with `1.dp` white `12%` border, `RoundedCornerShape(18.dp)`, anchored `TopEnd` (`top = 58.dp, end = 16.dp`) cleanly below the profile avatar over a `45%` black dim scrim. Shows display name, `@username`, `PremiumBadge`, divider, and rows: **Profile**, **Account & membership**, **Settings**, **Log out** (accent).
+- `ProfileSidebarDrawer` (`AccountScreens.kt`) opens when the profile avatar is tapped. Its dark surface extends behind the status bar, with inset content containing the profile card, **Recents**, **Jam session**, **Account**, **Settings and privacy**, and **Log out**. The main shell slides right together with the drawer; a dimmed strip can be tapped to close it. Swipe left on the open drawer or strip to close it; swiping does not open it. The drawer is pre-composed off-screen and animated through a graphics layer to reduce opening hitches.
 
 ---
 
@@ -91,7 +91,7 @@ Uses Material 3 default system sans-serif typography.
 
 `MuifyApp` (`MainActivity.kt`) layers (bottom to top):
 1. **Page content**: Signed-out screens **or** `accountPage` overlay (`profile`, `settings`, `account`, `history`, `recent`, `genres`, `album`, `downloads`) **or** active tab (`0` Home, `1` Search, `2` Library, `3` Jamming).
-2. **`ProfileMenu`** overlay (when open).
+2. **`ProfileSidebarDrawer`** behind the translated main shell; a scrim covers the exposed shell while open.
 3. **`ExpandedPlayer`** (pre-composed whenever a track is loaded; off-screen at `translationY = 10000f, alpha = 0f` when collapsed, slides up via GPU `graphicsLayer` as `playerProgressState` goes `0f → 1f`).
 4. **`MiniPlayer`** (wrapped in a **stationary** `pointerInput` gesture `Box` anchored above `BottomNavigation` supporting both **vertical swipe-up** to expand the player and **horizontal left/right swipe** to skip Next/Previous with directional touch-slop lock and GPU `graphicsLayer` slide animation; visual `MiniPlayer` translates up by `-p * collapsedTopPx` and fades out over `0..0.42`).
 5. **`MorphingPlayerArtwork`** (GPU-only shared-artwork morph from `MiniPlayer`'s `42.dp` `4.dp`-rounded thumb to `ExpandedPlayer`'s full-bleed `screenWidth × heroHeight` `0.dp`-corner top artwork via `TransformOrigin(0f, 0f)`, `scaleX/Y`, `translationX/Y`).
@@ -102,7 +102,7 @@ Uses Material 3 default system sans-serif typography.
   - Snap animation uses `spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 750f)` with fling `initialVelocity` continuation.
 
 **BottomNavigation** (`MainActivity.kt`):
-- Docked full-width bar, `#0B0810` fill, `1.dp` top white `8%` hairline, `navigationBarsPadding()`, content height `46.dp`, `verticalAlignment = Alignment.Bottom` (`padding(top = 6.dp, bottom = 1.dp)`).
+- Bottom bar, `#0B0810` fill, `1.dp` top white `8%` hairline, `navigationBarsPadding()`, content height `46.dp`, `verticalAlignment = Alignment.Bottom` (`padding(top = 6.dp, bottom = 1.dp)`).
 - Four equal tabs: **Home** (`R.drawable.ic_nav_home`), **Search** (`R.drawable.ic_nav_search`), **Library** (`R.drawable.ic_nav_library`), **Jamming** (`R.drawable.ic_jamming`) — all custom transparent-silhouette drawables (`22.dp`, tinted `#FF2E93` when selected, `#CECECE` at `72%` alpha when unselected), `1.dp` gap, label `10.sp`.
 - **Downloads** is reached via **Library → Downloads** (`accountPage = "downloads"`).
 
@@ -160,14 +160,11 @@ Two modes via `atTop = focused || query.isNotBlank() || category != "All"`:
 
 ## 7. Library (`LibraryScreen.kt`)
 
-Pure `#000000` dark background (no top wash). Real backend data only (never `sampleHomeData`).
-- **Header**: `Header` with Search icon (`showSearchIcon = true`) and profile avatar.
-- **Menu**:
-  - `"Library"` (`28.sp` Bold).
-  - 4 equal category pills (**Playlists**, **Albums**, **Artists**, **Songs**) — first pill highlighted in `MuifyColors.Accent` (`#FF2E93`) with black text.
-  - 3 rounded dark card rows (`LibraryCardRow`, `#120E18`, `RoundedCornerShape(14.dp)`): **Liked Songs** (heart badge + count), **Downloads** (download badge + `"Saved on this phone"`, opens `DownloadsScreen`), **Recently Played** (clock badge + `"History"`).
-  - `"Your Playlists"` section with borderless playlist rows.
-- **Albums list**: `52.dp` rounded album thumbnails alongside album name and song count; tapping opens `AlbumDetailPage`.
+Pure `#000000` dark background (no top wash), populated from backend library data.
+- The **Your Library** header contains the profile avatar, Search, and a `+` action to create a playlist.
+- **Playlists**, **Albums**, and **Artists** filter chips narrow the list; an active filter or opened collection has a close control.
+- The default list includes **Liked Songs**, playlists, albums, and artists. Liked Songs uses a plum-to-pink gradient heart tile; playlist rows show artwork or a placeholder and song count.
+- Library and playlist lists use keyed lazy items and size-limited artwork requests on the artwork decode dispatcher to reduce scrolling work.
 
 ---
 
@@ -187,9 +184,9 @@ Pure `#000000` dark background (no top wash). Real backend data only (never `sam
   - Tinted translucent circular icon buttons (`iconCircleColor`) derive from `backdrop` so the back chevron, 3-dot menu, heart, and prev/next circles harmonize with each song's cover art.
 
 ### Mini player (`MiniPlayer`)
-- Docked full-width bar whose background animates to the current song's `backdrop` color (fallback `#140F1A`, `1.dp` top white `8%` hairline; transparent during swipe-up morph).
+- Inset, rounded floating card whose background animates to the current song's `backdrop` color (fallback `#140F1A`, `1.dp` top white `8%` hairline; transparent during swipe-up morph).
 - **Horizontal swipe to skip**: Swiping left skips to Next track, swiping right goes to Previous track, with directional touch-slop lock and smooth `graphicsLayer` content slide/fade.
-- Row (`padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 5.dp)`): `42.dp` artwork (`4.dp` corner), `MarqueeText` title (`14.sp` Medium white) + subtitle (`#CECECE` `12.sp`), `40.dp` Favourite heart (enabled for both library `id` and external `videoId` tracks), `40.dp` Play/Pause icon (`26.dp` white).
+- Row (`padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 5.dp)`): `42.dp` artwork (`4.dp` corner), `MarqueeText` title (`14.sp` Medium white) + subtitle (`#CECECE` `12.sp`), `40.dp` add/check control that opens the Saved in sheet, `40.dp` Play/Pause icon (`26.dp` white).
 - Bottom edge: `1.2.dp` hairline `PlaybackSeekBar` that hides instantly (`alpha = 0f`) when swipe-up starts.
 
 ### Expanded player (`ExpandedPlayer`)
@@ -198,12 +195,18 @@ Pure `#000000` dark background (no top wash). Real backend data only (never `sam
   - **Top legibility scrim**: `Black 55% → Transparent` over the top `22%` of the artwork.
   - **Floating header (`statusBarsPadding()`, `52.dp`)**: `44.dp` tinted translucent circular down-chevron button (left), centered `"PLAYING FROM ..."` + `MarqueeText` source, `44.dp` tinted circular `MoreVert` button (right) with `"Save on this device"` dropdown.
   - **Progressive bottom blur & multi-stop fade**: Blurred copy (`22.dp` blur on Android 12+, graceful gradient fallback on API < 31) masked with `CompositingStrategy.Offscreen` + `BlendMode.DstIn` so the top stays sharp and the bottom ~35% blurs softly into the dynamic `fadeSeamColor` / `backdrop` background.
-  - **Track info inside the faded lower artwork zone**: `MarqueeText` title (`23.sp` Bold white) + `MarqueeText` artist (`14.sp` `#CECECE`) on the left, `44.dp` tinted circular Favourite button on the right.
+  - **Track info inside the faded lower artwork zone**: `MarqueeText` title (`23.sp` Bold white) + `MarqueeText` artist (`14.sp` `#CECECE`) on the left, `44.dp` tinted circular add/check control on the right, opening the Saved in sheet.
   - (In `phoneOnly` builds with `BuildConfig.PLAYER_TERMINAL_MODE = true`, replaces the artwork with `PlaybackTerminalView` showing live playback/race/latency/cache logs.)
 - **Lower controls** (shifted down for balanced breathing room above `navigationBarsPadding()`):
   - **Waveform seek bar (`WaveformSeekBar`)**: `54.dp` tall canvas with 44 deterministic vertical pill bars (`3.2.dp` stroke, `StrokeCap.Round`); played bars use `animatedAccentColor`. Live timestamps (`12.sp` `#CECECE`) below.
   - **Transport row**: Shuffle (`animatedAccentColor` when active), Previous (`52.dp` `iconCircleColor`), Play/Pause (`68.dp` `animatedAccentColor` circle with auto-contrast icon tint), Next (`52.dp` `iconCircleColor`), Repeat (`animatedAccentColor` when active).
   - **Bottom Up Next handle**: Centered `40.dp × 4.dp` white `36%` pill handle (tappable, or swipe up anywhere on the player page).
+
+### Saved in sheet (`SavedInSheet.kt`)
+- The add/check control in both players opens this sheet for the current track. It starts at a partial height (approximately 46% of the screen) and can be dragged by its header to a full-height state below the status bar, collapsed, or dismissed.
+- **Liked Songs** and playlist rows toggle the track's membership. The Liked Songs tile uses the Library's plum-to-pink gradient and heart; playlists show rounded artwork or a placeholder. A **New playlist** row is at the bottom of the list, with no duplicate action beside the title.
+- In the expanded state, **Cancel** attempts to revert changes made while the sheet was open; **Done** closes it. The header also offers playlist search and sorting by recent order, name, or song count. Creating a playlist from the sheet adds the current track.
+- The sheet keeps a fixed full height and animates its vertical translation. Its keyed `LazyColumn` scrolls independently; a downward drag at the top of the list can collapse or dismiss the sheet. Artwork requests are downsampled and decoded on the shared artwork dispatcher, and the search controls remain outside the list to keep item indices stable.
 
 ### Up Next sheet (`PlayerBottomCard`) & compact bar (`SwipedPlayerBar`)
 - **Completely hidden (`peekPx = 0f`, `alpha = 0f`)** while on the Player page.
@@ -218,8 +221,7 @@ Pure `#000000` dark background (no top wash). Real backend data only (never `sam
 
 - **Welcome (`WelcomeScreen`)**: `#000000` base with radial `WelcomeRadialStart` (`#47122D`) glow, `52.dp` `#FF2E93` `"Get Started"` pill (black text), `52.dp` `muifyGlass` `"Log In"` pill.
 - **Login / Signup (`AuthCard`)**: Centered `#120E18` card (`32.dp` corner), `48.dp` `#FF2E93` submit pill (black text).
-- **Subscription gate (`SubscriptionGate`)**: Dark magenta-tinted gradient card with `#FF2E93` accents.
-- **ProfilePage**: `72.dp` `#FF2E93` avatar, display name, `@username` + `PremiumBadge`, three `#1B1524` `StatTile`s, `ActionRow`s (`Settings`, `Listening history`, `Log out`).
+- **ProfilePage**: `72.dp` `#FF2E93` avatar, display name and `@username`, three `#1B1524` `StatTile`s, `ActionRow`s (`Settings`, `Listening history`, `Log out`).
 - **AccountPage / SettingsPage / HistoryPage**: `#120E18` cards, `#FF2E93` Save pills (black text), `48.dp` history artwork rows.
 
 ---
@@ -246,11 +248,12 @@ Pure `#000000` dark background (no top wash). Real backend data only (never `sam
 | Window, `muifyTopWashBackground`, `muifyGlass`, `Header`, `BottomNavigation`, `JammingComingSoonScreen`, `MuifyLogo`, player morph shell | `MainActivity.kt` |
 | Home (`HomeHeroCarousel`, `CategoryCards`, `HomeAlbums`, `HomeRecentlyPlayedGrid`), `AlbumDetailPage`, `AlbumTracksCache`, genres, recently played page | `ConnectedHomeScreen.kt` |
 | Search (`SearchField`, animated header/body transition, `SearchDiscover`, `BrowseAllTile`), downloads | `BrowseScreens.kt` |
-| Library (`LibraryCardRow`, category pills, playlists) | `LibraryScreen.kt` |
+| Library filters, collections, playlists, and track rows | `LibraryScreen.kt` |
+| Saved in sheet and playlist membership controls | `SavedInSheet.kt` |
 | Mini player (horizontal swipe + dynamic color), full-bleed expanded player, `extractArtworkPalette`, `WaveformSeekBar`, `MorphingPlayerArtwork`, Up Next sheet, swiped bar | `PlayerUi.kt` |
 | Continuous scrolling player text | `MarqueeText.kt` |
-| Welcome, login/signup, membership gate | `AuthScreens.kt` |
-| Profile menu, profile, account, settings, history, `PremiumBadge` | `AccountScreens.kt` |
+| Welcome, login/signup | `AuthScreens.kt` |
+| Profile sidebar, profile, account, settings, history | `AccountScreens.kt` |
 | Playback diagnostics terminal (mounted in `phoneOnly`) | `AttemptTerminal.kt` |
 | Browse all thumbnails (`browse_*.jpg`), genre photos (`genre_*.jpg`), nav icons (`ic_nav_home.png`, `ic_nav_search.png`, `ic_nav_library.png`, `ic_jamming.png`) | `app/src/main/res/drawable-nodpi/` & `drawable/` |
 | Custom back stack & navigation rules | `docs/NAVIGATION.md` |
