@@ -37,6 +37,8 @@ import kotlin.math.sin
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -236,12 +238,17 @@ fun ExpandedPlayer(
     collapsedTopPx: () -> Float = { 0f },
     onDragProgressDelta: (Float) -> Unit = {},
     onDragProgressEnd: (Float) -> Unit = {},
-    hideCoverArtwork: () -> Boolean = { false }
+    hideCoverArtwork: () -> Boolean = { false },
+    lyrics: StateFlow<LyricsState>? = null,
+    onRetryLyrics: () -> Unit = {}
 ) {
     val track = state.track ?: return
     var panel by remember { mutableStateOf("up") }
     val pageScroll = rememberScrollState()
     val queueListState = rememberLazyListState()
+    val lyricsListState = rememberLazyListState()
+    val lyricsTrackKey = track.videoId ?: track.id.ifBlank { track.title }
+    LaunchedEffect(lyricsTrackKey) { lyricsListState.scrollToItem(0) }
     val scope = rememberCoroutineScope()
     val expandState = remember { mutableFloatStateOf(0f) }
     val expand = expandState.floatValue
@@ -315,7 +322,7 @@ fun ExpandedPlayer(
     val maxSheetDp = with(density) { maxSheetPx.toDp() }
     val headerAlpha = ((expand - 0.4f) / 0.6f).coerceIn(0f, 1f)
     val playerAlpha = (1f - ((expand - 0.15f) / 0.85f)).coerceIn(0f, 1f)
-    val listConnection = remember(queueListState) {
+    val listConnection = remember(queueListState, lyricsListState) {
         var downSlack = 0f
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -330,8 +337,8 @@ fun ExpandedPlayer(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                val listHeld = panelState.value == "up" &&
-                    (queueListState.firstVisibleItemIndex > 0 || queueListState.firstVisibleItemScrollOffset > 0)
+                val listHeld = (if (panelState.value == "lyrics") lyricsListState else queueListState)
+                    .let { it.firstVisibleItemIndex > 0 || it.firstVisibleItemScrollOffset > 0 }
                 if ((available.y <= 0f) || listHeld || (expandState.floatValue <= 0f)) return Offset.Zero
                 // Ignore a tiny downward twitch while a slow upward drag is in progress.
                 downSlack += available.y
@@ -346,8 +353,8 @@ fun ExpandedPlayer(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 val position = expandState.floatValue
-                val listHeld = panelState.value == "up" &&
-                    (queueListState.firstVisibleItemIndex > 0 || queueListState.firstVisibleItemScrollOffset > 0)
+                val listHeld = (if (panelState.value == "lyrics") lyricsListState else queueListState)
+                    .let { it.firstVisibleItemIndex > 0 || it.firstVisibleItemScrollOffset > 0 }
                 if (position >= 0.98f) {
                     if ((available.y > 80f) && !listHeld) {
                         flingBy.value(available.y)
@@ -776,16 +783,16 @@ fun ExpandedPlayer(
                         Spacer(Modifier.height(8.dp))
                         Text(status, color = animatedAccentColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.height(26.dp))
-                    Box(
+                    Spacer(Modifier.height(18.dp))
+                    Column(
                         Modifier
                             .fillMaxWidth()
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) { animateUpNext(true, 0f) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(top = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             Modifier
@@ -794,6 +801,26 @@ fun ExpandedPlayer(
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.36f))
                         )
+                        Spacer(Modifier.height(4.dp))
+                        // Shortcuts into the pull-up sheet: open it straight on Up Next or Lyrics.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("up" to "UP NEXT", "lyrics" to "LYRICS").forEach { (key, label) ->
+                                Text(
+                                    label,
+                                    color = playerMuted,
+                                    fontSize = 12.sp,
+                                    letterSpacing = 1.2.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            panel = key
+                                            animateUpNext(true, 0f)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -819,6 +846,12 @@ fun ExpandedPlayer(
                 // finger is down makes the list jump back and forth.
                 PlayerBottomCard(
                     panel, { panel = it }, state, track, loader, queueListState, onQueueItem,
+                    lyrics = lyrics,
+                    progress = progress,
+                    onSeek = onSeek,
+                    lyricsListState = lyricsListState,
+                    onRetryLyrics = onRetryLyrics,
+                    accentColor = animatedAccentColor,
                     backdropColor = animatedTopColor,
                     grabModifier = Modifier,
                     modifier = Modifier
@@ -888,6 +921,12 @@ private fun PlayerBottomCard(
     loader: ImageLoader,
     queueListState: LazyListState,
     onQueueItem: (Int) -> Unit,
+    lyrics: StateFlow<LyricsState>?,
+    progress: StateFlow<PlaybackProgress>,
+    onSeek: (Long) -> Unit,
+    lyricsListState: LazyListState,
+    onRetryLyrics: () -> Unit,
+    accentColor: Color,
     backdropColor: Color = MuifyColors.UpNextSurface,
     grabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
@@ -915,10 +954,23 @@ private fun PlayerBottomCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Up Next", color = playerText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    listOf("up" to "Up Next", "lyrics" to "Lyrics").forEach { (key, label) ->
+                        Text(
+                            label,
+                            color = if (panel == key) playerText else playerMuted.copy(alpha = 0.7f),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onPanel(key) }
+                        )
+                    }
+                }
                 Icon(
-                    Icons.AutoMirrored.Outlined.PlaylistAdd,
-                    contentDescription = "Up Next",
+                    if (panel == "lyrics") Icons.Outlined.Lyrics else Icons.AutoMirrored.Outlined.PlaylistAdd,
+                    contentDescription = null,
                     tint = playerText,
                     modifier = Modifier.size(24.dp)
                 )
@@ -926,7 +978,9 @@ private fun PlayerBottomCard(
             Spacer(Modifier.height(12.dp))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (state.upNextIndices.isEmpty()) {
+            if (panel == "lyrics") {
+                LyricsPanel(lyrics, progress, onSeek, lyricsListState, onRetryLyrics, accentColor)
+            } else if (state.upNextIndices.isEmpty()) {
                 Text("Nothing is queued next.", color = playerMuted, fontSize = 14.sp)
             } else {
                 LazyColumn(
@@ -971,6 +1025,126 @@ private fun PlayerBottomCard(
             }
         }
     }
+}
+
+@Composable
+private fun LyricsPanel(
+    lyricsFlow: StateFlow<LyricsState>?,
+    progress: StateFlow<PlaybackProgress>,
+    onSeek: (Long) -> Unit,
+    listState: LazyListState,
+    onRetry: () -> Unit,
+    accentColor: Color
+) {
+    val state = lyricsFlow?.collectAsStateWithLifecycle()?.value ?: LyricsState.Idle
+    when (state) {
+        LyricsState.Loading -> Text("Finding lyrics…", color = playerMuted, fontSize = 15.sp)
+        LyricsState.Idle, LyricsState.Missing ->
+            Text("Lyrics are currently unavailable.", color = playerMuted, fontSize = 15.sp)
+        is LyricsState.Failed -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(state.message, color = playerMuted, fontSize = 15.sp)
+            Text(
+                "Try again",
+                color = accentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onRetry).padding(vertical = 6.dp)
+            )
+        }
+        is LyricsState.Found -> {
+            val found = state.lyrics
+            when {
+                found.instrumental -> Text("♪ Instrumental ♪", color = playerMuted, fontSize = 17.sp)
+                found.isSynced -> SyncedLyrics(found, progress, onSeek, listState, accentColor)
+                else -> PlainLyrics(found, listState)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncedLyrics(
+    lyrics: Lyrics,
+    progress: StateFlow<PlaybackProgress>,
+    onSeek: (Long) -> Unit,
+    listState: LazyListState,
+    accentColor: Color
+) {
+    val lines = remember(lyrics.synced) { compactLyricLines(lyrics.synced) }
+    val sample = progress.collectAsStateWithLifecycle()
+    // Recompose rows only when the sung line changes, not on every 250 ms progress tick.
+    // A small lead keeps the highlight in step with the voice rather than trailing it.
+    val active by remember(lines) { derivedStateOf { activeLyricIndex(lines, sample.value.position + 250) } }
+    var userScrolledAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) userScrolledAt = android.os.SystemClock.uptimeMillis()
+        }
+    }
+    LaunchedEffect(active) {
+        // Follow the song, but leave the list alone for a few seconds after the user scrolls it.
+        if (active < 0 || android.os.SystemClock.uptimeMillis() - userScrolledAt < 4_000) return@LaunchedEffect
+        listState.animateScrollToItem((active - 2).coerceAtLeast(0))
+    }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(bottom = 120.dp)
+    ) {
+        itemsIndexed(lines, key = { index, line -> "$index:${line.timeMs}" }) { index, line ->
+            val color = when {
+                index == active -> playerText
+                index < active -> playerMuted.copy(alpha = 0.45f)
+                else -> playerMuted.copy(alpha = 0.75f)
+            }
+            Text(
+                line.text.ifBlank { "♪" },
+                color = color,
+                fontSize = 22.sp,
+                lineHeight = 29.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSeek(line.timeMs) }
+                    .padding(vertical = 8.dp)
+            )
+        }
+        item(key = "source") { LyricsSource(lyrics.source, accentColor) }
+    }
+}
+
+@Composable
+private fun PlainLyrics(lyrics: Lyrics, listState: LazyListState) {
+    val lines = remember(lyrics.plain) { lyrics.plain.lines() }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(bottom = 120.dp)
+    ) {
+        itemsIndexed(lines, key = { index, _ -> index }) { _, line ->
+            Text(
+                line,
+                color = playerText.copy(alpha = 0.92f),
+                fontSize = 18.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+            )
+        }
+        item(key = "source") { LyricsSource(lyrics.source, playerMuted) }
+    }
+}
+
+@Composable
+private fun LyricsSource(source: String, tint: Color) {
+    if (source.isBlank()) return
+    Text(
+        "Lyrics from $source",
+        color = tint.copy(alpha = 0.8f),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(top = 20.dp)
+    )
 }
 
 @Composable

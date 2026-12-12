@@ -49,6 +49,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     val state = mutableState.asStateFlow()
     private val mutableProgress = MutableStateFlow(PlaybackProgress())
     val progress = mutableProgress.asStateFlow()
+    private val mutableLyrics = MutableStateFlow<LyricsState>(LyricsState.Idle)
+    /** Lyrics for the current song, fetched on the phone (works with or without a server). */
+    val lyrics = mutableLyrics.asStateFlow()
+    private var lyricsKey: String? = null
+    private var lyricsJob: Job? = null
     val imageLoader = MuifyBackend.repository.imageLoader(application)
     private var controller: MediaController? = null
     private var progressJob: Job? = null
@@ -126,6 +131,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         player?.clearMediaItems()
         mutableState.value = PlaybackState()
         mutableProgress.value = PlaybackProgress()
+        loadLyricsFor(null)
     }
 
     fun play(tracks: List<HomeTrack>, index: Int = 0) = playFromPlaylist(tracks, index, null)
@@ -143,6 +149,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             queue = tracks, index = index, playlistName = playlistName, playing = false, buffering = true,
             error = null, message = null, upNextIndices = emptyList()
         )
+        loadLyricsFor(tracks[index])
         val player = controller
         if (player == null) {
             pendingQueue = PendingQueue(tracks, index, playlistName)
@@ -353,6 +360,35 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 "Could not play this song. Check your connection and try Play again."
             } else null
         )
+        loadLyricsFor(mutableState.value.track)
+    }
+
+    fun retryLyrics() = loadLyricsFor(mutableState.value.track, force = true)
+
+    private fun loadLyricsFor(track: HomeTrack?, force: Boolean = false) {
+        val key = track?.let(LyricsRepository::key)
+        if (!force && key == lyricsKey) return
+        lyricsKey = key
+        lyricsJob?.cancel()
+        if (track == null || key == null) {
+            mutableLyrics.value = LyricsState.Idle
+            return
+        }
+        mutableLyrics.value = LyricsState.Loading
+        val app = getApplication<Application>()
+        lyricsJob = viewModelScope.launch {
+            mutableLyrics.value = try {
+                LyricsRepository.lyrics(app, track)?.let { LyricsState.Found(key, it) } ?: LyricsState.Missing
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                LyricsState.Failed("Couldn't load lyrics. Check your connection and try again.")
+            }
+            // Warm the cache for the next song so its lyrics are ready when it starts.
+            val state = mutableState.value
+            val next = state.upNextIndices.firstOrNull()?.let(state.queue::getOrNull)
+            if (next != null) runCatching { LyricsRepository.lyrics(app, next) }
+        }
     }
 
     private fun publishProgress() {

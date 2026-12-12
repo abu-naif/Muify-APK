@@ -151,7 +151,67 @@ class YouTubeMusicClient(
         })
     }
 
+    /**
+     * Plain-text lyrics from YouTube Music, as (text, source). The watch page's lyrics tab
+     * carries an MPLY browse ID; browsing it returns the lyrics shelf. Null when there are none.
+     */
+    suspend fun lyrics(videoId: String): Pair<String, String>? = withContext(Dispatchers.Default) {
+        val next = execute(musicRequest("next", buildJsonObject { put("videoId", videoId) }))
+        val browseId = findLyricsBrowseId(next) ?: return@withContext null
+        val page = execute(musicRequest("browse", buildJsonObject { put("browseId", browseId) }))
+        page.obj("responseContext")?.str("visitorData")?.let { visitorData = it }
+        parseLyricsShelf(page)
+    }
+
+    private fun musicRequest(endpoint: String, fields: JsonObject): Request {
+        val body = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", version)
+                    put("hl", "en")
+                    put("gl", Locale.getDefault().country.takeIf { it.length == 2 } ?: "US")
+                    visitorData?.let { put("visitorData", it) }
+                }
+                putJsonObject("user") {}
+            }
+            fields.forEach { (key, value) -> put(key, value) }
+        }
+        return Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/$endpoint?alt=json")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+            .header("Origin", "https://music.youtube.com")
+            .header("X-Youtube-Client-Name", "67")
+            .header("X-Youtube-Client-Version", version)
+            .apply { visitorData?.let { header("X-Goog-Visitor-Id", it) } }
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+    }
+
     companion object { val shared: YouTubeMusicClient by lazy { YouTubeMusicClient() } }
+}
+
+/** The lyrics tab's browse ID (starts with MPLY) anywhere in a `next` response. */
+internal fun findLyricsBrowseId(element: JsonElement): String? = when (element) {
+    is JsonObject -> element.obj("browseEndpoint")?.str("browseId")?.takeIf { it.startsWith("MPLY") }
+        ?: element.values.firstNotNullOfOrNull(::findLyricsBrowseId)
+    is JsonArray -> element.firstNotNullOfOrNull(::findLyricsBrowseId)
+    else -> null
+}
+
+/** Lyrics text and its credited source from a lyrics `browse` page. */
+internal fun parseLyricsShelf(page: JsonObject): Pair<String, String>? {
+    fun find(element: JsonElement): JsonObject? = when (element) {
+        is JsonObject -> element.obj("musicDescriptionShelfRenderer") ?: element.values.firstNotNullOfOrNull(::find)
+        is JsonArray -> element.firstNotNullOfOrNull(::find)
+        else -> null
+    }
+    fun runs(value: JsonObject?) = (value?.get("runs") as? JsonArray).orEmpty()
+        .joinToString("") { (it as? JsonObject)?.str("text").orEmpty() }
+    val shelf = find(page) ?: return null
+    val text = runs(shelf.obj("description")).trim()
+    if (text.isEmpty()) return null
+    val source = runs(shelf.obj("footer")).removePrefix("Source:").trim()
+    return text to source
 }
 
 /** Parse result renderers only; menu commands and recommendations cannot become duplicate hits. */

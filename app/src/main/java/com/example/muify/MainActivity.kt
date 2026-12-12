@@ -850,7 +850,9 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     val open = playerProgressState.floatValue > 0.80f && velocityY <= 650f
                     animatePlayerTo(open, velocityY)
                 },
-                hideCoverArtwork = readMorphing
+                hideCoverArtwork = readMorphing,
+                lyrics = playerModel.lyrics,
+                onRetryLyrics = playerModel::retryLyrics
             )
         }
 
