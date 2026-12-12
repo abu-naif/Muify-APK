@@ -62,8 +62,15 @@ internal class RecommendationController(
         noteSchedule()
     }
 
+    private fun isJamMode(): Boolean =
+        JamRuntime.active || player.currentMediaItem?.playlistName()?.startsWith("Jam · ") == true
+
     fun tick(durationMs: Long) {
         if (applying || restoring) return
+        if (isJamMode()) {
+            if (fillJob?.isActive == true) abandonInFlight()
+            return
+        }
         noteSchedule()
         val mark = cursor
         if (mark != null && mark.durationSec <= 0 && durationMs > 0) {
@@ -75,6 +82,10 @@ internal class RecommendationController(
 
     fun onPlaying() {
         if (applying || restoring) return
+        if (isJamMode()) {
+            if (fillJob?.isActive == true) abandonInFlight()
+            return
+        }
         noteSchedule()
         maybePrepare()
         maybeFill()
@@ -82,6 +93,10 @@ internal class RecommendationController(
 
     fun onPlaylistChanged() {
         if (applying || restoring) return
+        if (isJamMode()) {
+            if (fillJob?.isActive == true) abandonInFlight()
+            return
+        }
         noteSchedule()
         maybePrepare()
         maybeFill()
@@ -164,7 +179,7 @@ internal class RecommendationController(
     }
 
     fun onQueueEnded(heardSeconds: Double) {
-        if (applying || restoring || continueJob?.isActive == true) return
+        if (applying || restoring || continueJob?.isActive == true || isJamMode()) return
         val current = player.currentMediaItem ?: return
         if (!current.isMuifyTrack() || current.isPendingTrack() || player.repeatMode == Player.REPEAT_MODE_ONE) return
         val heard = heardSeconds
@@ -196,7 +211,7 @@ internal class RecommendationController(
     }
 
     private fun beginFill(): Job? {
-        if (applying || restoring) return null
+        if (applying || restoring || isJamMode()) return null
         // Up-next suggestions are ranked by the server; without one the queue plays what was chosen.
         if (!ServerConfig.current().connected) return null
         if (player.repeatMode == Player.REPEAT_MODE_ONE) return null

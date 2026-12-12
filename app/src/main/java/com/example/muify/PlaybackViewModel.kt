@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
@@ -77,11 +78,40 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             publishProgress()
             updateProgress()
         }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !applyingJamRemote) {
+                jam.value.room?.let { room ->
+                    jamClient.send(buildJsonObject {
+                        put("type", "track_ended")
+                        put("index", room.index)
+                    })
+                }
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED && !applyingJamRemote) {
+                jam.value.room?.let { room ->
+                    jamClient.send(buildJsonObject {
+                        put("type", "track_ended")
+                        put("index", room.index)
+                    })
+                }
+            }
+        }
     }
 
     init {
         viewModelScope.launch {
             mutableProgress.subscriptionCount.collect { updateProgress() }
+        }
+        viewModelScope.launch {
+            jam.collect { jamState ->
+                if (jamState.room == null && mutableState.value.playlistName?.startsWith("Jam · ") == true) {
+                    mutableState.value = mutableState.value.copy(playlistName = null)
+                }
+            }
         }
         if (PlaybackService.hasSession || PlaybackStore.exists(application)) connect()
     }
@@ -156,23 +186,58 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun jamSelectTrack(index: Int) = jamClient.selectTrack(index)
     fun jamToggleGuestControl() = jamClient.toggleGuestControl()
 
-    private fun applyJamSync(room: JamRoomState, targetPositionMs: Long) {
+    private fun applyJamSync(room: JamRoomState, targetPositionMs: Long, versionChanged: Boolean) {
+        if (!JamRuntime.active || jam.value.room?.code != room.code) return
         val tracks = room.queue.map { it.track }
         if (tracks.isEmpty()) return
         val targetIndex = room.index.coerceIn(0, tracks.lastIndex)
         val targetTrack = tracks[targetIndex]
         val currentTrack = mutableState.value.track
-        val sameTrack = currentTrack != null &&
-            (currentTrack.id.ifBlank { currentTrack.videoId } == targetTrack.id.ifBlank { targetTrack.videoId }) &&
-            mutableState.value.queue.size == tracks.size
+        fun trackKey(t: HomeTrack?): String =
+            t?.id?.ifBlank { null } ?: t?.videoId?.ifBlank { null } ?: t?.title.orEmpty()
+        val sameActiveTrack = currentTrack != null && trackKey(currentTrack) == trackKey(targetTrack)
 
         applyingJamRemote = true
         try {
-            if (!sameTrack) {
+            val player = controller
+            if (!sameActiveTrack || player == null) {
                 playFromPlaylistInternal(tracks, targetIndex, "Jam · ${room.code}", targetPositionMs, room.isPlaying)
             } else {
-                val player = controller ?: return
-                if (kotlin.math.abs(player.currentPosition - targetPositionMs) > 1_800L) {
+                val curIdx = player.currentMediaItemIndex
+                val queueDiffers = player.mediaItemCount != tracks.size ||
+                    curIdx != targetIndex ||
+                    (0 until player.mediaItemCount).any { idx ->
+                        val item = player.getMediaItemAt(idx)
+                        val existingKey = item.libraryId()?.ifBlank { null }
+                            ?: item.catalogVideoId().ifBlank { null }
+                            ?: item.mediaMetadata.title?.toString().orEmpty()
+                        existingKey != trackKey(tracks[idx])
+                    }
+                if (queueDiffers && curIdx in 0 until player.mediaItemCount) {
+                    val label = "Jam · ${room.code}"
+                    val items = tracks.map { it.toPlaybackItem(label) }
+                    if (curIdx + 1 < player.mediaItemCount) {
+                        player.removeMediaItems(curIdx + 1, player.mediaItemCount)
+                    }
+                    if (curIdx > 0) {
+                        player.removeMediaItems(0, curIdx)
+                    }
+                    if (targetIndex > 0) {
+                        player.addMediaItems(0, items.subList(0, targetIndex))
+                    }
+                    if (targetIndex + 1 < items.size) {
+                        player.addMediaItems(targetIndex + 1, items.subList(targetIndex + 1, items.size))
+                    }
+                }
+                val bufferingNow = player.playbackState == Player.STATE_BUFFERING
+                val thresholdMs = when {
+                    !room.isPlaying -> 500L
+                    versionChanged -> 1_500L
+                    else -> 3_500L
+                }
+                if (kotlin.math.abs(player.currentPosition - targetPositionMs) > thresholdMs &&
+                    (versionChanged || !bufferingNow)
+                ) {
                     player.seekTo(targetPositionMs.coerceAtLeast(0L))
                 }
                 if (room.isPlaying && (!player.playWhenReady || player.playbackState == Player.STATE_ENDED)) {

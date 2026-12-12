@@ -53,10 +53,15 @@ data class JamUiState(
     val notice: String? = null
 )
 
+internal object JamRuntime {
+    @Volatile
+    var active: Boolean = false
+}
+
 internal class JamClient(
     private val repository: HomeRepository,
     private val scope: CoroutineScope,
-    private val onRemoteSync: (room: JamRoomState, targetPositionMs: Long) -> Unit
+    private val onRemoteSync: (room: JamRoomState, targetPositionMs: Long, versionChanged: Boolean) -> Unit
 ) {
     private val mutableState = MutableStateFlow(JamUiState())
     val state = mutableState.asStateFlow()
@@ -68,8 +73,12 @@ internal class JamClient(
 
     @Volatile private var socket: WebSocket? = null
     @Volatile private var clockOffsetMs = 0L
+    @Volatile private var hasClockSample = false
+    @Volatile private var lastSyncSentAt = 0L
     @Volatile private var lastVersion = 0
     @Volatile private var intentionalClose = false
+    @Volatile private var sessionGeneration = 0L
+    private var connectJob: Job? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
 
@@ -77,8 +86,15 @@ internal class JamClient(
 
     fun startJam(tracks: List<HomeTrack>, index: Int, positionMs: Long, isPlaying: Boolean) {
         if (mutableState.value.busy) return
+        val previousCode = mutableState.value.room?.code
+        val gen = ++sessionGeneration
+        connectJob?.cancel()
+        closeSocket(sendLeave = previousCode != null)
+        if (previousCode != null) {
+            scope.launch(Dispatchers.IO) { runCatching { restRequest("POST", "/api/jam/$previousCode/leave", buildJsonObject {}) } }
+        }
         mutableState.update { it.copy(busy = true, error = null, notice = null) }
-        scope.launch {
+        connectJob = scope.launch {
             try {
                 val payload = buildJsonObject {
                     put("tracks", buildJsonArray { tracks.forEach { add(trackToJson(it)) } })
@@ -90,15 +106,25 @@ internal class JamClient(
                 }
                 val response = withContext(Dispatchers.IO) { restRequest("POST", "/api/jam", payload) }
                 val room = parseRoom(response.getValue("room").jsonObject)
+                if (gen != sessionGeneration) {
+                    withContext(Dispatchers.IO) { runCatching { restRequest("POST", "/api/jam/${room.code}/leave", buildJsonObject {}) } }
+                    return@launch
+                }
                 val serverTime = response["serverTimeMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
                 clockOffsetMs = serverTime - System.currentTimeMillis()
+                hasClockSample = true
+                lastSyncSentAt = 0L
                 lastVersion = 0
+                JamRuntime.active = true
                 mutableState.value = JamUiState(room = room, busy = false, notice = "Jam ${room.code} is live!")
-                connectSocket(room.code)
+                connectSocket(room.code, gen)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutableState.update { it.copy(busy = false, error = e.message ?: "Could not start Jam.") }
+                if (gen == sessionGeneration) {
+                    JamRuntime.active = false
+                    mutableState.update { it.copy(busy = false, error = e.message ?: "Could not start Jam.") }
+                }
             }
         }
     }
@@ -111,28 +137,51 @@ internal class JamClient(
         }
         if (mutableState.value.room?.code == code && mutableState.value.connected) return
         if (mutableState.value.busy) return
+        val previousCode = mutableState.value.room?.code
+        val gen = ++sessionGeneration
+        connectJob?.cancel()
+        if (previousCode != null && previousCode != code) {
+            closeSocket(sendLeave = true)
+            scope.launch(Dispatchers.IO) { runCatching { restRequest("POST", "/api/jam/$previousCode/leave", buildJsonObject {}) } }
+        }
         mutableState.update { it.copy(busy = true, error = null, notice = null) }
-        scope.launch {
+        connectJob = scope.launch {
             try {
                 val response = withContext(Dispatchers.IO) { restRequest("GET", "/api/jam/$code") }
                 val room = parseRoom(response.getValue("room").jsonObject)
+                if (gen != sessionGeneration) {
+                    withContext(Dispatchers.IO) { runCatching { restRequest("POST", "/api/jam/${room.code}/leave", buildJsonObject {}) } }
+                    return@launch
+                }
                 val serverTime = response["serverTimeMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
                 lastVersion = 0
+                hasClockSample = false
+                lastSyncSentAt = 0L
+                JamRuntime.active = true
                 mutableState.value = JamUiState(room = room, busy = false, notice = "Joined Jam ${room.code}.")
                 applyIncomingRoom(room, serverTime)
-                connectSocket(room.code)
+                connectSocket(room.code, gen)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutableState.update { it.copy(busy = false, error = e.message ?: "Jam session not found.") }
+                if (gen == sessionGeneration) {
+                    JamRuntime.active = false
+                    mutableState.update { it.copy(busy = false, error = e.message ?: "Jam session not found.") }
+                }
             }
         }
     }
 
     fun leaveJam() {
         val code = mutableState.value.room?.code
-        closeSocket()
+        sessionGeneration++
+        connectJob?.cancel()
+        connectJob = null
+        JamRuntime.active = false
+        closeSocket(sendLeave = true)
         lastVersion = 0
+        hasClockSample = false
+        lastSyncSentAt = 0L
         mutableState.value = JamUiState(notice = "Left the Jam.")
         if (code != null) {
             scope.launch(Dispatchers.IO) { runCatching { restRequest("POST", "/api/jam/$code/leave", buildJsonObject {}) } }
@@ -141,14 +190,20 @@ internal class JamClient(
 
     fun endJam() {
         val code = mutableState.value.room?.code
+        sessionGeneration++
+        connectJob?.cancel()
+        connectJob = null
+        JamRuntime.active = false
         val activeSocket = socket
         if (activeSocket != null) {
             activeSocket.send(buildJsonObject { put("type", "end") }.toString())
         } else if (code != null) {
             scope.launch(Dispatchers.IO) { runCatching { restRequest("DELETE", "/api/jam/$code") } }
         }
-        closeSocket()
+        closeSocket(sendLeave = false)
         lastVersion = 0
+        hasClockSample = false
+        lastSyncSentAt = 0L
         mutableState.value = JamUiState(notice = "Jam session ended.")
     }
 
@@ -194,21 +249,32 @@ internal class JamClient(
     }
 
     fun close() {
-        closeSocket()
+        sessionGeneration++
+        connectJob?.cancel()
+        connectJob = null
+        JamRuntime.active = false
+        closeSocket(sendLeave = false)
     }
 
-    private fun closeSocket() {
+    private fun closeSocket(sendLeave: Boolean = false) {
         intentionalClose = true
         heartbeatJob?.cancel()
         heartbeatJob = null
         reconnectJob?.cancel()
         reconnectJob = null
-        socket?.close(1000, "closed")
+        val active = socket
         socket = null
+        if (active != null) {
+            if (sendLeave) {
+                runCatching { active.send(buildJsonObject { put("type", "leave") }.toString()) }
+            }
+            active.close(1000, "closed")
+        }
     }
 
-    private fun connectSocket(code: String) {
-        closeSocket()
+    private fun connectSocket(code: String, gen: Long) {
+        closeSocket(sendLeave = false)
+        if (gen != sessionGeneration) return
         intentionalClose = false
         val origin = repository.serverOrigin().toHttpUrl()
         val wsScheme = if (origin.isHttps) "wss" else "ws"
@@ -217,12 +283,19 @@ internal class JamClient(
         val request = Request.Builder().url(url).build()
         socket = wsClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (gen != sessionGeneration || intentionalClose || socket !== webSocket) {
+                    webSocket.close(1000, "stale")
+                    return
+                }
                 scope.launch(Dispatchers.Main) {
+                    if (gen != sessionGeneration || intentionalClose || socket !== webSocket) return@launch
                     mutableState.update { it.copy(connected = true, error = null) }
                     heartbeatJob?.cancel()
                     heartbeatJob = scope.launch {
-                        while (isActive && socket === webSocket) {
+                        while (isActive && gen == sessionGeneration && !intentionalClose && socket === webSocket) {
                             delay(10_000)
+                            if (gen != sessionGeneration || intentionalClose || socket !== webSocket) break
+                            lastSyncSentAt = System.currentTimeMillis()
                             webSocket.send(buildJsonObject { put("type", "sync") }.toString())
                         }
                     }
@@ -230,9 +303,11 @@ internal class JamClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (gen != sessionGeneration || intentionalClose || socket !== webSocket) return
                 val obj = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 val type = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 scope.launch(Dispatchers.Main) {
+                    if (gen != sessionGeneration || intentionalClose || socket !== webSocket) return@launch
                     when (type) {
                         "state" -> {
                             val roomObj = obj["room"] as? JsonObject ?: return@launch
@@ -247,8 +322,12 @@ internal class JamClient(
                         }
                         "ended" -> {
                             val reason = obj["reason"]?.jsonPrimitive?.contentOrNull ?: "Jam session ended."
-                            closeSocket()
+                            sessionGeneration++
+                            JamRuntime.active = false
+                            closeSocket(sendLeave = false)
                             lastVersion = 0
+                            hasClockSample = false
+                            lastSyncSentAt = 0L
                             mutableState.value = JamUiState(notice = reason)
                         }
                     }
@@ -256,41 +335,66 @@ internal class JamClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                handleDisconnect(webSocket, code)
+                handleDisconnect(webSocket, code, gen)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                handleDisconnect(webSocket, response?.code ?: 0)
+                handleDisconnect(webSocket, response?.code ?: 0, gen)
             }
         })
     }
 
-    private fun handleDisconnect(webSocket: WebSocket, closeCode: Int) {
+    private fun handleDisconnect(webSocket: WebSocket, closeCode: Int, gen: Long) {
         scope.launch(Dispatchers.Main) {
-            if (socket === webSocket) socket = null
-            heartbeatJob?.cancel()
+            if (socket === webSocket) {
+                socket = null
+                heartbeatJob?.cancel()
+            }
+            if (gen != sessionGeneration || intentionalClose) return@launch
             mutableState.update { it.copy(connected = false) }
             val currentCode = mutableState.value.room?.code
-            if (!intentionalClose && currentCode != null && closeCode !in setOf(1000, 4401, 4404)) {
+            if (currentCode != null && closeCode !in setOf(1000, 4401, 4404)) {
                 reconnectJob?.cancel()
                 reconnectJob = scope.launch {
                     delay(2_500)
-                    if (!intentionalClose && mutableState.value.room?.code == currentCode) {
-                        connectSocket(currentCode)
+                    if (gen == sessionGeneration && !intentionalClose && mutableState.value.room?.code == currentCode) {
+                        connectSocket(currentCode, gen)
                     }
                 }
             }
         }
     }
 
+    private fun updateClockOffset(serverTimeMs: Long) {
+        if (serverTimeMs <= 0L) return
+        val now = System.currentTimeMillis()
+        var sample = serverTimeMs - now
+        val sentAt = lastSyncSentAt
+        if (sentAt > 0L) {
+            val rtt = now - sentAt
+            lastSyncSentAt = 0L
+            if (rtt in 0L..2_000L) {
+                sample = serverTimeMs + rtt / 2L - now
+            }
+        }
+        if (!hasClockSample || kotlin.math.abs(sample - clockOffsetMs) > 5_000L) {
+            clockOffsetMs = sample
+            hasClockSample = true
+        } else {
+            clockOffsetMs = (clockOffsetMs * 3L + sample) / 4L
+        }
+    }
+
     private fun applyIncomingRoom(room: JamRoomState, serverTimeMs: Long) {
-        if (serverTimeMs > 0) clockOffsetMs = serverTimeMs - System.currentTimeMillis()
+        if (!JamRuntime.active || mutableState.value.room?.code != room.code) return
+        updateClockOffset(serverTimeMs)
         if (room.version < lastVersion) return
+        val versionChanged = room.version != lastVersion
         lastVersion = room.version
         val serverNow = System.currentTimeMillis() + clockOffsetMs
         val elapsed = if (room.isPlaying) (serverNow - room.updatedAtMs).coerceAtLeast(0) else 0L
         val targetMs = (room.positionMs + elapsed).coerceAtLeast(0)
-        onRemoteSync(room, targetMs)
+        onRemoteSync(room, targetMs, versionChanged)
     }
 
     private suspend fun restRequest(method: String, path: String, body: JsonObject? = null): JsonObject {
