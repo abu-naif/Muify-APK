@@ -200,7 +200,7 @@ fun MiniPlayer(
             }
             IconButton(
                 onClick = onFavourite,
-                enabled = track.id.isNotBlank() && !state.favouriteBusy,
+                enabled = (track.id.isNotBlank() || track.videoId.orEmpty().length == 11) && !state.favouriteBusy,
                 modifier = Modifier.size(40.dp)
             ) {
                 Icon(

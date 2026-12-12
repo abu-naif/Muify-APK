@@ -1,6 +1,16 @@
 package com.example.muify
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -295,6 +306,7 @@ fun SearchScreen(
         runCatching { MuifyBackend.repository.writeCachedSearchedSongs(tracks) }
     }
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(openKeyboard) }
     LaunchedEffect(openKeyboard) {
         if (!openKeyboard) return@LaunchedEffect
@@ -317,6 +329,7 @@ fun SearchScreen(
             }
             focused -> {
                 focused = false
+                focusManager.clearFocus()
                 keyboard?.hide()
                 true
             }
@@ -329,45 +342,56 @@ fun SearchScreen(
     }
     Box(modifier) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = LocalShellClearance.current)) {
-        if (!atTop) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
+        AnimatedVisibility(
+            visible = !atTop,
+            enter = expandVertically(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top
+            ) + fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)),
+            exit = shrinkVertically(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing))
+        ) {
+            Column {
                 Box(
                     Modifier
-                        .align(Alignment.CenterStart)
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(MuifyColors.OutlinedHeaderButton)
-                        .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
-                        .clickable(onClick = onProfile),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .height(44.dp)
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.Sort,
-                        contentDescription = "Menu",
-                        tint = browseText,
-                        modifier = Modifier.size(20.dp)
+                    Text(
+                        "Search",
+                        color = browseText,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Center)
                     )
                 }
-                Text(
-                    "Search",
-                    color = browseText,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(16.dp))
         }
         SearchField(
             query, { query = it }, keyboard, Modifier.fillMaxWidth(),
-            onFocused = { focused = it }, focusRequester = focusRequester
+            onFocused = { isNowFocused ->
+                if (isNowFocused) focused = true
+            },
+            focusRequester = focusRequester
         )
         Spacer(Modifier.height(12.dp))
-        if (!atTop) {
+        AnimatedContent(
+            targetState = atTop,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                    slideInVertically(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        initialOffsetY = { if (targetState) it / 16 else -it / 16 }
+                    ))
+                    .togetherWith(fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing)))
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "searchBodyTransition"
+        ) { searching ->
+        if (!searching) {
             SearchDiscover(
                 onQuery = { query = it },
                 onOpenCategory = { category = it },
@@ -379,9 +403,10 @@ fun SearchScreen(
                 popular = popular,
                 loader = loader,
                 listState = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             )
         } else {
+            Column(Modifier.fillMaxSize()) {
             SearchResultHeader(category) { category = it }
             if (query.isBlank()) {
                 if (rememberedSongs.isEmpty()) {
@@ -513,6 +538,8 @@ fun SearchScreen(
                 }
             }
             }
+            }
+        }
         }
         }
     }
@@ -751,7 +778,7 @@ private fun SearchField(
         onValueChange = { onQuery(it.take(200)) },
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { onFocused(it.isFocused) },
+            .onFocusChanged { onFocused(it.hasFocus) },
         singleLine = true,
         placeholder = { Text("What do you want to listen to?", fontSize = 15.sp) },
         leadingIcon = {

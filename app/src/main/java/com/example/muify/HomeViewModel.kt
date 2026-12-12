@@ -148,9 +148,80 @@ class HomeViewModel : ViewModel() {
 
     fun requestMembership() = authenticate { ticket -> enter(repository.requestSubscription(), ticket) }
 
-    fun toggleFavourite(id: String) = load {
-        repository.toggleFavourite(id)
-        repository.home()
+    fun toggleFavourite(id: String) {
+        if (id.isBlank()) return
+        val existing = mutableState.value.recommended.firstOrNull { it.id == id }
+            ?: mutableState.value.played.firstOrNull { it.id == id }
+            ?: mutableState.value.data?.tracks?.firstOrNull { it.id == id }
+        if (existing != null) {
+            toggleFavouriteTrack(existing)
+            return
+        }
+        load {
+            repository.toggleFavourite(id)
+            repository.home()
+        }
+    }
+
+    fun toggleFavouriteTrack(track: HomeTrack) {
+        val video = track.videoId.orEmpty()
+        if (track.id.isBlank() && video.length != 11) return
+        val previous = track.favourite
+        val desired = !previous
+        fun updateList(list: List<HomeTrack>, loved: Boolean, resolvedId: String): List<HomeTrack> =
+            list.map { row ->
+                val same = (resolvedId.isNotBlank() && row.id == resolvedId) ||
+                    (track.id.isNotBlank() && row.id == track.id) ||
+                    (video.length == 11 && row.videoId == video)
+                if (same) row.copy(
+                    id = row.id.ifBlank { resolvedId },
+                    favourite = loved
+                ) else row
+            }
+        fun applyFavourite(loved: Boolean, resolvedId: String) {
+            mutableState.update { current ->
+                val updatedRecommended = updateList(current.recommended, loved, resolvedId)
+                val updatedPlayed = updateList(current.played, loved, resolvedId)
+                val updatedData = current.data?.let { d ->
+                    d.copy(
+                        tracks = updateList(d.tracks, loved, resolvedId),
+                        recent = updateList(d.recent, loved, resolvedId),
+                        hero = d.hero?.let { h -> h.copy(tracks = updateList(h.tracks, loved, resolvedId)) }
+                    )
+                }
+                current.copy(data = updatedData, recommended = updatedRecommended, played = updatedPlayed)
+            }
+        }
+        applyFavourite(desired, track.id)
+        viewModelScope.launch {
+            try {
+                val libraryId = track.id.takeIf(String::isNotBlank) ?: withContext(Dispatchers.IO) {
+                    repository.importSearchSong(
+                        MusicSearchHit(
+                            id = video,
+                            kind = MusicSearchKind.SONG,
+                            title = track.title.ifBlank { "Untitled" },
+                            artist = track.artist,
+                            thumbnail = track.artworkUrl,
+                            duration = track.duration,
+                            album = track.album
+                        )
+                    ).id
+                }
+                val loved = withContext(Dispatchers.IO) { repository.setFavourite(libraryId, desired) }
+                applyFavourite(loved, libraryId)
+                val cachedRecs = mutableState.value.recommended
+                if (cachedRecs.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { repository.writeCachedRecommendations(cachedRecs) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                applyFavourite(previous, track.id)
+            }
+        }
     }
 
     private suspend fun enter(user: MuifyUser, ticket: Int) {
@@ -220,7 +291,18 @@ class HomeViewModel : ViewModel() {
                 val data = withContext(Dispatchers.IO) { action() }
                 if (ticket != epoch) return@launch
                 mutableState.update { previous ->
-                    HomeState(data = data, recommended = previous.recommended, played = previous.played)
+                    val lovedIds = (data.tracks + data.recent)
+                        .mapNotNull { t -> t.id.takeIf { t.favourite && it.isNotBlank() } }
+                        .toSet()
+                    val lovedVideos = (data.tracks + data.recent)
+                        .mapNotNull { t -> t.videoId?.takeIf { t.favourite && it.length == 11 } }
+                        .toSet()
+                    val syncedRecommended = previous.recommended.map { row ->
+                        val isLoved = (row.id.isNotBlank() && row.id in lovedIds) ||
+                            (row.videoId != null && row.videoId in lovedVideos)
+                        if (row.favourite != isLoved) row.copy(favourite = isLoved) else row
+                    }
+                    HomeState(data = data, recommended = syncedRecommended, played = previous.played)
                 }
                 maybeRequestRecommendations(data)
                 refreshPlayed()

@@ -1,6 +1,7 @@
 package com.example.muify
 
 import android.content.Context
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.LocalIndication
@@ -46,8 +47,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import kotlinx.coroutines.withContext
 import com.example.muify.ui.theme.MuifyColors
@@ -141,7 +144,8 @@ fun ConnectedHomeScreen(
     HomeContent(
         state, loader, onPlay, model::signIn, model::refresh, model::toggleFavourite,
         modifier, listState, onSearch, onProfile, premium, profileInitial, onOpenLibrary, onHome,
-        onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum, standalone, onConnectServer
+        onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum, standalone, onConnectServer,
+        model::toggleFavouriteTrack
     )
 }
 
@@ -168,11 +172,13 @@ internal fun HomeContent(
     onOpenGenres: () -> Unit = {},
     onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) },
     standalone: Boolean = false,
-    onConnectServer: () -> Unit = {}
+    onConnectServer: () -> Unit = {},
+    onFavouriteTrack: ((HomeTrack) -> Unit)? = null
 ) {
     val data = state.data
     val currentOnPlay by rememberUpdatedState(onPlay)
     val currentOnFavourite by rememberUpdatedState(onFavourite)
+    val currentOnFavouriteTrack by rememberUpdatedState(onFavouriteTrack)
     val recent = state.played.take(12)
     val recommended = state.recommended
     val currentRecent by rememberUpdatedState(recent)
@@ -180,9 +186,9 @@ internal fun HomeContent(
     val rowIndication = LocalIndication.current
     val artworkContext = LocalContext.current
     val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
-    val heroPx = with(LocalDensity.current) { 360.dp.roundToPx() }
-    val recentPx = with(LocalDensity.current) { 112.dp.roundToPx() }
-    val albumPx = with(LocalDensity.current) { 128.dp.roundToPx() }
+    val heroPx = with(LocalDensity.current) { 420.dp.roundToPx() }
+    val recentPx = with(LocalDensity.current) { 56.dp.roundToPx() }
+    val albumPx = with(LocalDensity.current) { 140.dp.roundToPx() }
     val heroTracks = data?.hero?.tracks.orEmpty().take(8)
     val albums = remember(data?.tracks, recent) {
         val libraryTracks = data?.tracks.orEmpty()
@@ -213,7 +219,7 @@ internal fun HomeContent(
         item(key = "header", contentType = "header") {
             val initial = profileInitial?.takeIf { it.isNotBlank() }
                 ?: data?.name?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }
-            Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = true)
+            Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = false)
         }
         if (state.error != null && !state.needsSignIn) {
             item(key = "connection", contentType = "connection") {
@@ -226,13 +232,25 @@ internal fun HomeContent(
         val spotlight = recommended.take(8)
         if (spotlight.isNotEmpty()) {
             item(key = "hero", contentType = "hero") {
-                HomeHeroCarousel(spotlight, loader, artworkContext, heroPx) { index ->
-                    val track = spotlight[index]
-                    val playIndex = currentRecommended.indexOfFirst {
-                        it.id == track.id && it.videoId == track.videoId
-                    }.coerceAtLeast(0)
-                    currentOnPlay(currentRecommended, playIndex)
-                }
+                HomeHeroCarousel(
+                    tracks = spotlight,
+                    loader = loader,
+                    context = artworkContext,
+                    sizePx = heroPx,
+                    favouriteEnabled = !state.loading,
+                    onPlay = { index ->
+                        val track = spotlight[index]
+                        val playIndex = currentRecommended.indexOfFirst {
+                            it.id == track.id && it.videoId == track.videoId
+                        }.coerceAtLeast(0)
+                        currentOnPlay(currentRecommended, playIndex)
+                    },
+                    onFavourite = { track ->
+                        val handler = currentOnFavouriteTrack
+                        if (handler != null) handler(track)
+                        else if (track.id.isNotBlank()) currentOnFavourite(track.id)
+                    }
+                )
             }
         }
         if (standalone) {
@@ -240,9 +258,8 @@ internal fun HomeContent(
                 StandaloneHomePanel(onSearch = onSearch, onConnect = onConnectServer)
             }
         } else {
-            // Quick Explore opens Library categories, which come from the server.
             item(key = "quick-explore", contentType = "shortcuts") {
-                QuickExplore(onOpenLibrary)
+                CategoryCards(onOpenLibrary)
             }
         }
         if (albums.isNotEmpty()) {
@@ -258,22 +275,20 @@ internal fun HomeContent(
             }
         }
         if (recent.isNotEmpty()) {
-            item(key = "recent-title", contentType = "section-title") {
-                SectionTitle("Recently Played", onOpenRecent)
-            }
             item(key = "recent-played", contentType = "recent") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(recent, key = { track ->
-                        "played:${track.id.ifBlank { track.videoId ?: track.title }}"
-                    }) { track ->
+                HomeRecentlyPlayedGrid(
+                    tracks = recent.take(6),
+                    loader = loader,
+                    context = artworkContext,
+                    sizePx = recentPx,
+                    onSeeAll = onOpenRecent,
+                    onPlayTrack = { track ->
                         val index = currentRecent.indexOfFirst {
                             it.id == track.id && it.videoId == track.videoId
                         }.coerceAtLeast(0)
-                        RecentTrackCard(track, loader, artworkContext, recentPx) {
-                            currentOnPlay(currentRecent, index)
-                        }
+                        currentOnPlay(currentRecent, index)
                     }
-                }
+                )
             }
         }
         if (data != null && heroTracks.isEmpty() && data.tracks.isEmpty() && data.shelf.isEmpty() && recent.isEmpty()) {
@@ -293,9 +308,16 @@ internal fun HomeContent(
                 contentType = { _, _ -> "track" }
             ) { index, track ->
                 val playTrack = remember(index) { { currentOnPlay(currentRecommended, index) } }
-                val favouriteTrack = remember(track.id) { { currentOnFavourite(track.id) } }
+                val favouriteTrack = remember(track.id, track.videoId, track.favourite) {
+                    {
+                        val handler = currentOnFavouriteTrack
+                        if (handler != null) handler(track)
+                        else if (track.id.isNotBlank()) currentOnFavourite(track.id)
+                    }
+                }
+                val canFavourite = !state.loading && (track.id.isNotBlank() || track.videoId.orEmpty().length == 11)
                 HomeTrackRow(
-                    track, loader, artworkContext, thumbPx, !state.loading && track.id.isNotBlank(), rowIndication,
+                    track, loader, artworkContext, thumbPx, canFavourite, rowIndication,
                     playTrack, favouriteTrack
                 )
             }
@@ -362,19 +384,20 @@ fun RecentlyPlayedPage(
 @Composable
 private fun SectionTitle(title: String, onSeeAll: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = paper, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(title, color = paper, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (onSeeAll != null) {
-            Row(
-                Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSeeAll).padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSeeAll),
+                contentAlignment = Alignment.Center
             ) {
-                Text("See all", color = mist, fontSize = 13.sp)
-                Spacer(Modifier.width(2.dp))
                 Icon(
                     Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = "See all",
-                    tint = mist,
-                    modifier = Modifier.size(18.dp)
+                    contentDescription = "See all $title",
+                    tint = paper,
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -438,24 +461,82 @@ private fun HomeAlbums(
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Albums", onSeeAll)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             items(albums, key = { (name, _) -> "home-album:$name" }) { (name, tracks) ->
                 val lead = tracks.first()
                 val request = remember(context, lead.artworkUrl, sizePx) {
                     trackArtworkRequest(context, lead.artworkUrl, sizePx)
                 }
-                Column(Modifier.width(128.dp).clickable { onOpenAlbum(name, tracks) }) {
-                    AsyncImage(
-                        model = request,
-                        contentDescription = name,
-                        imageLoader = loader,
-                        modifier = Modifier.size(128.dp).clip(RoundedCornerShape(12.dp)).background(raised),
-                        contentScale = ContentScale.Crop
-                    )
+                Column(Modifier.width(164.dp).clickable { onOpenAlbum(name, tracks) }) {
+                    Box(Modifier.width(164.dp).height(140.dp)) {
+                        Canvas(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(126.dp)
+                        ) {
+                            val r = size.minDimension / 2f
+                            val c = center
+                            drawCircle(color = Color(0xFF0E0E10), radius = r, center = c)
+                            drawCircle(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.04f),
+                                        Color.White.copy(alpha = 0.22f),
+                                        Color.White.copy(alpha = 0.03f)
+                                    ),
+                                    start = Offset(c.x - r * 0.2f, c.y - r),
+                                    end = Offset(c.x + r, c.y + r * 0.4f)
+                                ),
+                                radius = r - 1.dp.toPx(),
+                                center = c
+                            )
+                            listOf(0.92f, 0.82f, 0.72f, 0.62f, 0.52f).forEach { frac ->
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.07f),
+                                    radius = r * frac,
+                                    center = c,
+                                    style = Stroke(width = 0.8.dp.toPx())
+                                )
+                            }
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.14f),
+                                radius = r - 0.5.dp.toPx(),
+                                center = c,
+                                style = Stroke(width = 1.dp.toPx())
+                            )
+                            drawCircle(color = Color(0xFF1A1A1E), radius = r * 0.30f, center = c)
+                        }
+                        AsyncImage(
+                            model = request,
+                            contentDescription = name,
+                            imageLoader = loader,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .size(140.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(raised),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
-                    Text(name, color = paper, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        name,
+                        color = paper,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(148.dp)
+                    )
                     val subtitle = lead.artist.ifBlank { "${tracks.size} songs" }
-                    Text(subtitle, color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        subtitle,
+                        color = mist,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(148.dp)
+                    )
                 }
             }
         }
@@ -737,36 +818,49 @@ fun AlbumDetailPage(
 }
 
 @Composable
-private fun QuickExplore(onOpen: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Quick Explore", color = paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        CategoryCards(onOpen)
-    }
-}
-
-@Composable
 private fun CategoryCards(onOpen: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val chips = remember {
         listOf(
             Triple("Songs", Icons.Outlined.MusicNote, "Songs"),
             Triple("Albums", Icons.Outlined.Album, "Albums"),
             Triple("Artists", Icons.Outlined.Person, "Artists"),
             Triple("Playlists", Icons.AutoMirrored.Outlined.QueueMusic, "Playlists")
-        ).forEach { (label, icon, key) ->
-            CategoryCard(label, icon, Modifier.weight(1f)) { onOpen(key) }
+        )
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(chips, key = { it.third }) { (label, icon, key) ->
+            CategoryCard(label, icon) { onOpen(key) }
         }
     }
 }
 
 @Composable
-private fun CategoryCard(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier.height(36.dp)
-            .muifyGlass(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+private fun CategoryCard(label: String, icon: ImageVector, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier
+            .height(42.dp)
+            .clip(shape)
+            .background(card)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = pink,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            label,
+            color = paper,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 
@@ -840,15 +934,49 @@ private fun HomeHeroCarousel(
     loader: ImageLoader,
     context: Context,
     sizePx: Int,
-    onPlay: (Int) -> Unit
+    favouriteEnabled: Boolean,
+    onPlay: (Int) -> Unit,
+    onFavourite: (HomeTrack) -> Unit
 ) {
     val pagerState = rememberPagerState { tracks.size }
-    HorizontalPager(
-        state = pagerState,
-        pageSpacing = 12.dp,
-        contentPadding = if (tracks.size > 1) PaddingValues(end = 28.dp) else PaddingValues()
-    ) { page ->
-        RecommendedCard(tracks[page], loader, context, sizePx) { onPlay(page) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            val track = tracks[page]
+            RecommendedCard(
+                track = track,
+                loader = loader,
+                context = context,
+                sizePx = sizePx,
+                favouriteEnabled = favouriteEnabled && (track.id.isNotBlank() || track.videoId.orEmpty().length == 11),
+                onPlay = { onPlay(page) },
+                onFavourite = { onFavourite(track) }
+            )
+        }
+        if (tracks.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(tracks.size) { idx ->
+                    val selected = idx == pagerState.currentPage
+                    Box(
+                        Modifier
+                            .width(if (selected) 20.dp else 5.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) pink else Color.White.copy(alpha = 0.28f))
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -858,15 +986,22 @@ private fun RecommendedCard(
     loader: ImageLoader,
     context: Context,
     sizePx: Int,
-    onPlay: () -> Unit
+    favouriteEnabled: Boolean,
+    onPlay: () -> Unit,
+    onFavourite: () -> Unit
 ) {
     val request = remember(context, track.artworkUrl, sizePx) {
         trackArtworkRequest(context, track.artworkUrl, sizePx)
     }
     val length = trackLength(track.duration)
-    Row(
-        Modifier.fillMaxWidth().height(145.dp)
-            .clip(RoundedCornerShape(15.dp))
+    val subtitle = remember(track.artist, length) {
+        listOf(track.artist, length).filter { it.isNotBlank() }.joinToString("  •  ")
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(190.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(MuifyColors.HeroCard)
             .clickable(onClick = onPlay)
     ) {
@@ -875,65 +1010,199 @@ private fun RecommendedCard(
                 model = request,
                 contentDescription = track.title,
                 imageLoader = loader,
-                modifier = Modifier.fillMaxHeight().fillMaxWidth(0.48f),
+                modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
-        } else {
-            Spacer(Modifier.fillMaxHeight().fillMaxWidth(0.48f))
         }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.90f),
+                        0.45f to Color.Black.copy(alpha = 0.72f),
+                        0.75f to Color.Black.copy(alpha = 0.22f),
+                        1.00f to Color.Black.copy(alpha = 0.08f)
+                    )
+                )
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.35f)
+                    )
+                )
+        )
         Column(
-            Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp),
+            Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.76f)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.Center
         ) {
             Text(
+                "FOR YOU",
+                color = pink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
                 track.title,
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 22.sp,
-                lineHeight = 26.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 26.sp,
+                lineHeight = 30.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (track.artist.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
+            if (subtitle.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    track.artist,
-                    color = Color(0xFFCECECE),
-                    fontSize = 15.sp,
+                    subtitle,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (length.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(length, color = Color(0xFFCECECE), fontSize = 14.sp, maxLines = 1)
+            Spacer(Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(pink)
+                        .clickable(onClick = onPlay)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        "Play",
+                        color = Color.Black,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = favouriteEnabled, onClick = onFavourite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
+                        tint = if (track.favourite) pink else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RecentTrackCard(
+private fun HomeRecentlyPlayedGrid(
+    tracks: List<HomeTrack>,
+    loader: ImageLoader,
+    context: Context,
+    sizePx: Int,
+    onSeeAll: () -> Unit,
+    onPlayTrack: (HomeTrack) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle("Recently Played", onSeeAll)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            tracks.chunked(2).forEach { pair ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    pair.forEach { track ->
+                        RecentGridTile(
+                            track = track,
+                            loader = loader,
+                            context = context,
+                            sizePx = sizePx,
+                            modifier = Modifier.weight(1f),
+                            onPlay = { onPlayTrack(track) }
+                        )
+                    }
+                    if (pair.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentGridTile(
     track: HomeTrack,
     loader: ImageLoader,
     context: Context,
     sizePx: Int,
+    modifier: Modifier = Modifier,
     onPlay: () -> Unit
 ) {
     val request = remember(context, track.artworkUrl, sizePx) {
         trackArtworkRequest(context, track.artworkUrl, sizePx)
     }
-    Column(Modifier.width(112.dp).clickable(onClick = onPlay)) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onPlay),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         AsyncImage(
             model = request,
             contentDescription = track.title,
             imageLoader = loader,
-            modifier = Modifier.size(112.dp).clip(RoundedCornerShape(16.dp)).background(raised),
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(raised),
             contentScale = ContentScale.Crop
         )
-        Spacer(Modifier.height(8.dp))
-        Text(track.title, color = paper, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(track.artist, color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                color = paper,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (track.artist.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    track.artist,
+                    color = mist,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
