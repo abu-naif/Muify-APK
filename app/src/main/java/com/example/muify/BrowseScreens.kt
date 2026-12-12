@@ -359,27 +359,6 @@ fun SearchScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.Center)
                 )
-                Box(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(MuifyColors.OutlinedHeaderButton)
-                        .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
-                        .clickable {
-                            focused = true
-                            focusRequester.requestFocus()
-                            keyboard?.show()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Outlined.Search,
-                        contentDescription = "Focus search",
-                        tint = browseText,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             }
             Spacer(Modifier.height(16.dp))
         }
