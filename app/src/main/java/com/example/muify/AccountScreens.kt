@@ -39,7 +39,9 @@ fun ProfileMenu(
     onAccount: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onJam: (() -> Unit)? = null,
+    jamLabel: String = "Jam session"
 ) {
     val user = account?.user
     Column(
@@ -56,6 +58,7 @@ fun ProfileMenu(
         }
         Column(Modifier.padding(top = 12.dp).fillMaxWidth().border(0.dp, Color.Transparent)) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            if (onJam != null) MenuRow(jamLabel, onJam)
             MenuRow("Profile", onProfile)
             MenuRow("Account & membership", onAccount)
             MenuRow("Settings", onSettings)

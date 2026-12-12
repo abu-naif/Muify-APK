@@ -566,6 +566,8 @@ class HomeRepository(context: Context? = null) {
         homeCacheFile?.parentFile?.let { File(it, PlaybackStore.FILE_NAME).delete() }
     }
 
+    fun serverOrigin(): String = SERVER
+
     fun streamUrl(id: String): String = serverUrl.newBuilder()
         .addPathSegment("api").addPathSegment("stream").addPathSegment(id).build().toString()
 

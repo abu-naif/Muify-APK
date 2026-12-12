@@ -17,6 +17,9 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 data class PlaybackProgress(
     val trackId: String? = null,
@@ -50,6 +53,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private val mutableProgress = MutableStateFlow(PlaybackProgress())
     val progress = mutableProgress.asStateFlow()
     val imageLoader = MuifyBackend.repository.imageLoader(application)
+    private var applyingJamRemote = false
+    private val jamClient = JamClient(MuifyBackend.repository, viewModelScope, ::applyJamSync)
+    val jam = jamClient.state
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private val favourites = mutableMapOf<String, Boolean>()
@@ -107,6 +113,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearPlayback() {
+        jamClient.leaveJam()
         pendingClear = true
         pendingQueue = null
         PlaybackStore.clear(getApplication())
@@ -128,9 +135,76 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         mutableProgress.value = PlaybackProgress()
     }
 
+    fun jamShareLink(code: String): String = jamClient.shareLink(code)
+    fun startJam() = jamClient.startJam(
+        mutableState.value.queue,
+        mutableState.value.index,
+        mutableProgress.value.position,
+        mutableState.value.playing
+    )
+    fun joinJam(code: String) = jamClient.joinJam(code)
+    fun leaveJam() = jamClient.leaveJam()
+    fun endJam() = jamClient.endJam()
+    fun jamAddTrack(track: HomeTrack) = jamClient.addTrack(track)
+    fun jamRemoveTrack(index: Int) = jamClient.removeTrack(index)
+    fun jamSelectTrack(index: Int) = jamClient.selectTrack(index)
+    fun jamToggleGuestControl() = jamClient.toggleGuestControl()
+
+    private fun applyJamSync(room: JamRoomState, targetPositionMs: Long) {
+        val tracks = room.queue.map { it.track }
+        if (tracks.isEmpty()) return
+        val targetIndex = room.index.coerceIn(0, tracks.lastIndex)
+        val targetTrack = tracks[targetIndex]
+        val currentTrack = mutableState.value.track
+        val sameTrack = currentTrack != null &&
+            (currentTrack.id.ifBlank { currentTrack.videoId } == targetTrack.id.ifBlank { targetTrack.videoId }) &&
+            mutableState.value.queue.size == tracks.size
+
+        applyingJamRemote = true
+        try {
+            if (!sameTrack) {
+                playFromPlaylistInternal(tracks, targetIndex, "Jam · ${room.code}", targetPositionMs, room.isPlaying)
+            } else {
+                val player = controller ?: return
+                if (kotlin.math.abs(player.currentPosition - targetPositionMs) > 1_800L) {
+                    player.seekTo(targetPositionMs.coerceAtLeast(0L))
+                }
+                if (room.isPlaying && (!player.playWhenReady || player.playbackState == Player.STATE_ENDED)) {
+                    if (player.playerError != null || player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                } else if (!room.isPlaying && player.playWhenReady) {
+                    player.pause()
+                }
+            }
+        } finally {
+            applyingJamRemote = false
+        }
+    }
+
     fun play(tracks: List<HomeTrack>, index: Int = 0) = playFromPlaylist(tracks, index, null)
 
     fun playFromPlaylist(tracks: List<HomeTrack>, index: Int, playlistName: String?) {
+        val room = jam.value.room
+        if (room != null && !applyingJamRemote) {
+            if (room.canControl) {
+                jamClient.send(buildJsonObject {
+                    put("type", "set_queue")
+                    put("tracks", buildJsonArray { tracks.forEach { add(jamClient.trackToJson(it)) } })
+                    put("index", index.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)))
+                    put("positionMs", 0)
+                    put("isPlaying", true)
+                })
+            } else {
+                mutableState.value = mutableState.value.copy(message = "Only the Jam host can change tracks right now.")
+            }
+            return
+        }
+        playFromPlaylistInternal(tracks, index, playlistName, 0L, true)
+    }
+
+    private fun playFromPlaylistInternal(
+        tracks: List<HomeTrack>, index: Int, playlistName: String?, startPositionMs: Long, playNow: Boolean
+    ) {
         pendingClear = false
         if (tracks.isEmpty() || index !in tracks.indices) return
         val tappedAt = System.nanoTime()
@@ -151,14 +225,27 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
         // Replacing an active item without stopping can leave the session idle and silent.
         player.stop()
-        player.setMediaItems(items, index, 0)
+        player.setMediaItems(items, index, startPositionMs.coerceAtLeast(0L))
         player.prepare()
-        player.play()
+        if (playNow) player.play() else player.pause()
         publishProgress()
         refreshSaved()
     }
 
     fun toggle() {
+        val room = jam.value.room
+        if (room != null && !applyingJamRemote) {
+            if (!room.canControl) {
+                mutableState.value = mutableState.value.copy(message = "Only the Jam host can control playback right now.")
+                return
+            }
+            val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: mutableProgress.value.position
+            jamClient.send(buildJsonObject {
+                put("type", if (mutableState.value.playing) "pause" else "play")
+                put("positionMs", pos)
+            })
+            return
+        }
         controller?.let {
             if (it.playerError == null && it.playWhenReady && it.playbackState != Player.STATE_ENDED) it.pause() else {
                 if (it.playerError != null || it.playbackState == Player.STATE_IDLE) it.prepare()
@@ -168,10 +255,50 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun seek(position: Long) { controller?.seekTo(position.coerceIn(0, mutableProgress.value.duration)) }
-    fun previous() { controller?.seekToPrevious() }
-    fun next() { controller?.seekToNextMediaItem() }
+    fun seek(position: Long) {
+        val clamped = position.coerceIn(0, mutableProgress.value.duration.coerceAtLeast(position))
+        val room = jam.value.room
+        if (room != null && !applyingJamRemote) {
+            if (!room.canControl) {
+                mutableState.value = mutableState.value.copy(message = "Only the Jam host can seek right now.")
+                return
+            }
+            jamClient.send(buildJsonObject {
+                put("type", "seek")
+                put("positionMs", clamped)
+            })
+            return
+        }
+        controller?.seekTo(position.coerceIn(0, mutableProgress.value.duration))
+    }
+
+    fun previous() {
+        val room = jam.value.room
+        if (room != null && !applyingJamRemote) {
+            if (room.canControl) jamClient.send(buildJsonObject { put("type", "previous") })
+            else mutableState.value = mutableState.value.copy(message = "Only the Jam host can control playback right now.")
+            return
+        }
+        controller?.seekToPrevious()
+    }
+
+    fun next() {
+        val room = jam.value.room
+        if (room != null && !applyingJamRemote) {
+            if (room.canControl) jamClient.send(buildJsonObject { put("type", "next") })
+            else mutableState.value = mutableState.value.copy(message = "Only the Jam host can control playback right now.")
+            return
+        }
+        controller?.seekToNextMediaItem()
+    }
+
     fun jumpTo(index: Int) {
+        val room = jam.value.room
+        if (room != null && !applyingJamRemote) {
+            if (room.canControl) jamClient.selectTrack(index)
+            else mutableState.value = mutableState.value.copy(message = "Only the Jam host can control playback right now.")
+            return
+        }
         controller?.let {
             if (index in 0 until it.mediaItemCount) {
                 it.seekToDefaultPosition(index)
@@ -381,6 +508,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        jamClient.close()
         controller?.removeListener(listener)
         val future = connection
         connection = null

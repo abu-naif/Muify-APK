@@ -152,7 +152,9 @@ fun ExpandedPlayer(
     state: PlaybackState, progress: StateFlow<PlaybackProgress>, loader: ImageLoader, onDismiss: () -> Unit,
     onToggle: () -> Unit, onSeek: (Long) -> Unit, onPrevious: () -> Unit, onNext: () -> Unit,
     onShuffle: () -> Unit, onRepeat: () -> Unit, onFavourite: () -> Unit, onSave: () -> Unit,
-    onQueueItem: (Int) -> Unit
+    onQueueItem: (Int) -> Unit,
+    onOpenJam: (() -> Unit)? = null,
+    jamLabel: String = "Start / Join Jam"
 ) {
     val track = state.track ?: return
     var panel by remember { mutableStateOf("up") }
@@ -454,6 +456,12 @@ fun ExpandedPlayer(
                                     onClick = { menuOpen = false; onSave() },
                                     enabled = state.savingId != track.id
                                 )
+                                if (onOpenJam != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(jamLabel, color = playerText) },
+                                        onClick = { menuOpen = false; onDismiss(); onOpenJam() }
+                                    )
+                                }
                             }
                         }
                     }

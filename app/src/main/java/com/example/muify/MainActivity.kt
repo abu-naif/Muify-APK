@@ -114,10 +114,27 @@ internal class BackBridge {
 
 class MainActivity : ComponentActivity() {
     internal val backBridge = BackBridge()
+    private val pendingJamCode = mutableStateOf<String?>(null)
+
+    private fun extractJamCode(intent: android.content.Intent?): String? {
+        val uri = intent?.data ?: return null
+        val segments = uri.pathSegments ?: return null
+        if (segments.size >= 2 && segments[0].equals("jam", ignoreCase = true)) {
+            val code = segments[1].filter(Char::isLetterOrDigit).uppercase()
+            if (code.length == 6) return code
+        }
+        return null
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        extractJamCode(intent)?.let { pendingJamCode.value = it }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        extractJamCode(intent)?.let { pendingJamCode.value = it }
         val bar = SystemBarStyle.dark(0xFF171619.toInt())
         enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -138,7 +155,10 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme {
-                MuifyApp()
+                MuifyApp(
+                    initialJamCode = pendingJamCode.value,
+                    onJamCodeConsumed = { pendingJamCode.value = null }
+                )
             }
         }
     }
@@ -146,9 +166,14 @@ class MainActivity : ComponentActivity() {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-fun MuifyApp(homeData: HomeData = sampleHomeData) {
+fun MuifyApp(
+    homeData: HomeData = sampleHomeData,
+    initialJamCode: String? = null,
+    onJamCodeConsumed: () -> Unit = {}
+) {
     val homeModel: HomeViewModel = viewModel()
     val playerModel: PlaybackViewModel = viewModel()
+    val jamState by playerModel.jam.collectAsStateWithLifecycle()
     // Do not create SearchViewModel or index the library on a Home-only launch.
     LaunchedEffect(homeModel, playerModel) {
         homeModel.state
@@ -276,6 +301,13 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             selectedTab = 0
         }
     }
+    LaunchedEffect(initialJamCode, homeState.needsSignIn, homeState.gate) {
+        val code = initialJamCode ?: return@LaunchedEffect
+        if (homeState.needsSignIn || homeState.gate != null) return@LaunchedEffect
+        playerModel.joinJam(code)
+        openPlace(selectedTab, "jam")
+        onJamCodeConsumed()
+    }
     LaunchedEffect(accountPage) {
         if (accountPage != "profile") accountModel.staySignedIn()
         when (accountPage) {
@@ -399,6 +431,21 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     onPick = openBrowse,
                     modifier = Modifier.fillMaxSize()
                 )
+                "jam" -> JamPage(
+                    state = jamState,
+                    loader = playerModel.imageLoader,
+                    shareLink = playerModel::jamShareLink,
+                    onBack = ::goBack,
+                    onStart = playerModel::startJam,
+                    onJoin = playerModel::joinJam,
+                    onLeave = playerModel::leaveJam,
+                    onEnd = playerModel::endJam,
+                    onToggleGuestControl = playerModel::jamToggleGuestControl,
+                    onSelectTrack = playerModel::jamSelectTrack,
+                    onRemoveTrack = playerModel::jamRemoveTrack,
+                    onAddTrack = playerModel::jamAddTrack,
+                    modifier = Modifier.fillMaxSize()
+                )
                 else -> {
                     val gateUser = homeState.gate
                     if (gateUser != null) {
@@ -519,8 +566,11 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }.navigationBarsPadding()
         ) {
             if (showPlayer) PlayerHost(
-                playerModel, homeModel::refresh, playerExpanded
-            ) { playerExpanded = it }
+                playerModel, homeModel::refresh, playerExpanded,
+                onExpandedChange = { playerExpanded = it },
+                onOpenJam = { openPlace(selectedTab, "jam") },
+                jamRoom = jamState.room
+            )
             if (showPlayer && showTabs) Spacer(Modifier.height(10.dp))
             if (showTabs) {
                 BottomNavigation(
@@ -545,7 +595,9 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                 onAccount = { openPlace(selectedTab, "account") },
                 onSettings = { openPlace(selectedTab, "settings") },
                 onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 44.dp, end = 12.dp)
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 44.dp, end = 12.dp),
+                onJam = { openPlace(selectedTab, "jam") },
+                jamLabel = jamState.room?.let { "Jam · ${it.code} (${it.participantCount})" } ?: "Jam session"
             )
         }
     }
@@ -558,7 +610,9 @@ private fun PlayerHost(
     playerModel: PlaybackViewModel,
     onLibraryChanged: () -> Unit,
     expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit
+    onExpandedChange: (Boolean) -> Unit,
+    onOpenJam: (() -> Unit)? = null,
+    jamRoom: JamRoomState? = null
 ) {
     val playback by playerModel.state.collectAsStateWithLifecycle()
     MiniPlayer(playback, playerModel.progress, playerModel.imageLoader,
@@ -571,7 +625,9 @@ private fun PlayerHost(
             onPrevious = playerModel::previous, onNext = playerModel::next,
             onShuffle = playerModel::shuffle, onRepeat = playerModel::repeat,
             onFavourite = { playerModel.favourite(onLibraryChanged) },
-            onSave = playerModel::saveOnDevice, onQueueItem = playerModel::jumpTo
+            onSave = playerModel::saveOnDevice, onQueueItem = playerModel::jumpTo,
+            onOpenJam = onOpenJam,
+            jamLabel = jamRoom?.let { "Open Jam · ${it.code} (${it.participantCount})" } ?: "Start / Join Jam"
         )
     }
 }
