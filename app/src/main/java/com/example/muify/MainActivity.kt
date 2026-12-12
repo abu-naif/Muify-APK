@@ -755,6 +755,7 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
                     .clickable(interactionSource = menuDismiss, indication = null) { menuOpen = false }
             )
             ProfileMenu(
@@ -763,7 +764,7 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                 onAccount = { openPlace(selectedTab, "account") },
                 onSettings = { openPlace(selectedTab, "settings") },
                 onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 44.dp, end = 12.dp)
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 58.dp, end = 16.dp)
             )
         }
     }
@@ -1330,10 +1331,10 @@ fun BottomNavigation(
     onTabSelected: (Int) -> Unit
 ) {
     val tabs = listOf(
-        "Home" to Icons.Filled.Home,
-        "Search" to Icons.Filled.Search,
-        "Library" to Icons.Filled.LibraryMusic,
-        "Jamming" to null
+        "Home" to R.drawable.ic_nav_home,
+        "Search" to R.drawable.ic_nav_search,
+        "Library" to R.drawable.ic_nav_library,
+        "Jamming" to R.drawable.ic_jamming
     )
     Column(
         modifier = Modifier
@@ -1349,7 +1350,7 @@ fun BottomNavigation(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Bottom
         ) {
-            tabs.forEachIndexed { index, (title, icon) ->
+            tabs.forEachIndexed { index, (title, iconRes) ->
                 val selected = index == selectedTab
                 val color = if (selected) Accent else MuifyColors.Muted.copy(alpha = 0.72f)
                 Column(
@@ -1359,16 +1360,12 @@ fun BottomNavigation(
                         .padding(top = 6.dp, bottom = 1.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (icon != null) {
-                        Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(21.dp))
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_jamming),
-                            contentDescription = title,
-                            tint = color,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = title,
+                        tint = color,
+                        modifier = Modifier.size(22.dp)
+                    )
                     Spacer(Modifier.height(1.dp))
                     Text(
                         title,

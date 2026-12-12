@@ -43,20 +43,38 @@ fun ProfileMenu(
     modifier: Modifier = Modifier
 ) {
     val user = account?.user
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
-            .width(268.dp)
-            .muifyGlass(RoundedCornerShape(22.dp))
-            .padding(16.dp)
+            .width(228.dp)
+            .clip(shape)
+            .background(menu)
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Text(user?.displayName.orEmpty(), color = paper, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("@${user?.username.orEmpty()}", color = mist, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(
+            user?.displayName.orEmpty(),
+            color = paper,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            "@${user?.username.orEmpty()}",
+            color = mist,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp)
+        )
         if (user?.isPremium() == true) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             PremiumBadge()
         }
-        Column(Modifier.padding(top = 12.dp).fillMaxWidth().border(0.dp, Color.Transparent)) {
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Column(Modifier.padding(top = 10.dp).fillMaxWidth()) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            Spacer(Modifier.height(4.dp))
             MenuRow("Profile", onProfile)
             MenuRow("Account & membership", onAccount)
             MenuRow("Settings", onSettings)
@@ -70,8 +88,13 @@ private fun MenuRow(label: String, onClick: () -> Unit, color: Color = paper) {
     Text(
         label,
         color = color,
-        fontSize = 15.sp,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp)
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 11.dp)
     )
 }
 

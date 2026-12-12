@@ -179,7 +179,7 @@ internal fun HomeContent(
     val currentOnPlay by rememberUpdatedState(onPlay)
     val currentOnFavourite by rememberUpdatedState(onFavourite)
     val currentOnFavouriteTrack by rememberUpdatedState(onFavouriteTrack)
-    val recent = state.played.take(12)
+    val recent = state.played.take(24)
     val recommended = state.recommended
     val currentRecent by rememberUpdatedState(recent)
     val currentRecommended by rememberUpdatedState(recommended)
@@ -213,19 +213,23 @@ internal fun HomeContent(
     LazyColumn(
         modifier,
         state = listState,
-        contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 24.dp + LocalShellClearance.current),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp + LocalShellClearance.current),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "header", contentType = "header") {
             val initial = profileInitial?.takeIf { it.isNotBlank() }
                 ?: data?.name?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }
-            Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = false)
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                Header(initial, onSearch, onProfile, premium, onHome, showSearchIcon = false)
+            }
         }
         if (state.error != null && !state.needsSignIn) {
             item(key = "connection", contentType = "connection") {
-                HomePanel("Connection") {
-                    Text(state.error.orEmpty(), color = pink)
-                    TextButton(onClick = onRefresh, enabled = !state.loading) { Text("Retry", color = pink) }
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    HomePanel("Connection") {
+                        Text(state.error.orEmpty(), color = pink)
+                        TextButton(onClick = onRefresh, enabled = !state.loading) { Text("Retry", color = pink) }
+                    }
                 }
             }
         }
@@ -255,7 +259,9 @@ internal fun HomeContent(
         }
         if (standalone) {
             item(key = "standalone", contentType = "standalone") {
-                StandaloneHomePanel(onSearch = onSearch, onConnect = onConnectServer)
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    StandaloneHomePanel(onSearch = onSearch, onConnect = onConnectServer)
+                }
             }
         } else {
             item(key = "quick-explore", contentType = "shortcuts") {
@@ -277,7 +283,7 @@ internal fun HomeContent(
         if (recent.isNotEmpty()) {
             item(key = "recent-played", contentType = "recent") {
                 HomeRecentlyPlayedGrid(
-                    tracks = recent.take(6),
+                    tracks = recent,
                     loader = loader,
                     context = artworkContext,
                     sizePx = recentPx,
@@ -293,14 +299,18 @@ internal fun HomeContent(
         }
         if (data != null && heroTracks.isEmpty() && data.tracks.isEmpty() && data.shelf.isEmpty() && recent.isEmpty()) {
             item(key = "empty-shelf", contentType = "empty-shelf") {
-                HomePanel("Your shelf is empty") {
-                    Text("Add songs to your library to see them here.", color = mist)
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    HomePanel("Your shelf is empty") {
+                        Text("Add songs to your library to see them here.", color = mist)
+                    }
                 }
             }
         }
         if (recommended.isNotEmpty()) {
             item(key = "recommended-title", contentType = "section-title") {
-                SectionTitle("Recommended")
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SectionTitle("Recommended")
+                }
             }
             itemsIndexed(
                 recommended,
@@ -316,10 +326,12 @@ internal fun HomeContent(
                     }
                 }
                 val canFavourite = !state.loading && (track.id.isNotBlank() || track.videoId.orEmpty().length == 11)
-                HomeTrackRow(
-                    track, loader, artworkContext, thumbPx, canFavourite, rowIndication,
-                    playTrack, favouriteTrack
-                )
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    HomeTrackRow(
+                        track, loader, artworkContext, thumbPx, canFavourite, rowIndication,
+                        playTrack, favouriteTrack
+                    )
+                }
             }
         }
     }
@@ -460,8 +472,13 @@ private fun HomeAlbums(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("Albums", onSeeAll)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            SectionTitle("Albums", onSeeAll)
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             items(albums, key = { (name, _) -> "home-album:$name" }) { (name, tracks) ->
                 val lead = tracks.first()
                 val request = remember(context, lead.artworkUrl, sizePx) {
@@ -827,7 +844,10 @@ private fun CategoryCards(onOpen: (String) -> Unit) {
             Triple("Playlists", Icons.AutoMirrored.Outlined.QueueMusic, "Playlists")
         )
     }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         items(chips, key = { it.third }) { (label, icon, key) ->
             CategoryCard(label, icon) { onOpen(key) }
         }
@@ -945,7 +965,8 @@ private fun HomeHeroCarousel(
     ) {
         HorizontalPager(
             state = pagerState,
-            pageSpacing = 12.dp,
+            contentPadding = PaddingValues(horizontal = 6.dp),
+            pageSpacing = 10.dp,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
             val track = tracks[page]
@@ -1000,7 +1021,7 @@ private fun RecommendedCard(
     Box(
         Modifier
             .fillMaxWidth()
-            .height(190.dp)
+            .height(204.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(MuifyColors.HeroCard)
             .clickable(onClick = onPlay)
@@ -1127,27 +1148,61 @@ private fun HomeRecentlyPlayedGrid(
     onSeeAll: () -> Unit,
     onPlayTrack: (HomeTrack) -> Unit
 ) {
+    val pages = remember(tracks) { tracks.chunked(6) }
+    val pagerState = rememberPagerState { pages.size }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("Recently Played", onSeeAll)
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            tracks.chunked(2).forEach { pair ->
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    pair.forEach { track ->
-                        RecentGridTile(
-                            track = track,
-                            loader = loader,
-                            context = context,
-                            sizePx = sizePx,
-                            modifier = Modifier.weight(1f),
-                            onPlay = { onPlayTrack(track) }
-                        )
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            SectionTitle("Recently Played", onSeeAll)
+        }
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 14.dp,
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.fillMaxWidth()
+        ) { pageIndex ->
+            val pageTracks = pages[pageIndex]
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                pageTracks.chunked(2).forEach { pair ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        pair.forEach { track ->
+                            RecentGridTile(
+                                track = track,
+                                loader = loader,
+                                context = context,
+                                sizePx = sizePx,
+                                modifier = Modifier.weight(1f),
+                                onPlay = { onPlayTrack(track) }
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
-                    if (pair.size == 1) {
-                        Spacer(Modifier.weight(1f))
-                    }
+                }
+            }
+        }
+        if (pages.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(pages.size) { idx ->
+                    val selected = idx == pagerState.currentPage
+                    Box(
+                        Modifier
+                            .width(if (selected) 20.dp else 5.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) pink else Color.White.copy(alpha = 0.28f))
+                    )
                 }
             }
         }

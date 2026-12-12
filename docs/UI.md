@@ -83,7 +83,7 @@ Uses Material 3 default system sans-serif typography.
     - **Library**: `40.dp` circular `Icons.Outlined.Search` icon beside the profile avatar (`showSearchIcon = true`, matching header style).
     - **Downloads & Settings**: `"Search"` text link (`12.sp`, `#CECECE`).
   - **Profile avatar**: `30.dp` circle, fill `MuifyColors.Accent` (`#FF2E93`) if `premium` else `MuifyColors.Placeholder`, centered initial (`13.sp` Bold `#000000` when premium, else `#FFFFFF`).
-- `ProfileMenu` (`AccountScreens.kt`): `268.dp` wide, `muifyGlass(RoundedCornerShape(22.dp))`, `16.dp` padding, anchored `TopEnd`. Shows display name, `@username`, `PremiumBadge`, divider, and rows: **Profile**, **Account & membership**, **Settings**, **Log out** (accent).
+- `ProfileMenu` (`AccountScreens.kt`): `228.dp` wide, solid opaque `#120E18` (`MuifyColors.OverflowMenu`) with `1.dp` white `12%` border, `RoundedCornerShape(18.dp)`, anchored `TopEnd` (`top = 58.dp, end = 16.dp`) cleanly below the profile avatar over a `45%` black dim scrim. Shows display name, `@username`, `PremiumBadge`, divider, and rows: **Profile**, **Account & membership**, **Settings**, **Log out** (accent).
 
 ---
 
@@ -103,31 +103,31 @@ Uses Material 3 default system sans-serif typography.
 
 **BottomNavigation** (`MainActivity.kt`):
 - Docked full-width bar, `#0B0810` fill, `1.dp` top white `8%` hairline, `navigationBarsPadding()`, content height `46.dp`, `verticalAlignment = Alignment.Bottom` (`padding(top = 6.dp, bottom = 1.dp)`).
-- Four equal tabs: **Home**, **Search**, **Library**, **Jamming** (`R.drawable.ic_jamming`, tinted template icon). Icon `21.dp`, `1.dp` gap, label `10.sp`. Selected tint `#FF2E93`, unselected `#CECECE` at `72%` alpha.
+- Four equal tabs: **Home** (`R.drawable.ic_nav_home`), **Search** (`R.drawable.ic_nav_search`), **Library** (`R.drawable.ic_nav_library`), **Jamming** (`R.drawable.ic_jamming`) — all custom transparent-silhouette drawables (`22.dp`, tinted `#FF2E93` when selected, `#CECECE` at `72%` alpha when unselected), `1.dp` gap, label `10.sp`.
 - **Downloads** is reached via **Library → Downloads** (`accountPage = "downloads"`).
 
 ---
 
 ## 5. Home & Album detail (`ConnectedHomeScreen.kt`)
 
-`LazyColumn` with `contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 24.dp + LocalShellClearance.current)` and `18.dp` spacing.
+`LazyColumn` with `contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp + LocalShellClearance.current)` and `18.dp` spacing (individual sections apply `16.dp` horizontal padding so the hero slider and horizontal carousels bleed cleanly to the screen edges).
 
 Order of items (unique keys required):
-1. `header` — `Header` with `MuifyLogo`, `"Muify"`, and profile avatar (`showSearchIcon = false`).
+1. `header` — `Header` with `MuifyLogo`, `"Muify"`, and profile avatar (`showSearchIcon = false`, `16.dp` horizontal padding).
 2. `connection` — Only when `state.error != null && !state.needsSignIn`.
 3. `hero` — **`HomeHeroCarousel`** (first **8** recommended tracks):
-   - Full-width `190.dp` rounded (`18.dp`) banner with full-bleed artwork and a left-to-right dark gradient scrim.
+   - Near edge-to-edge `HorizontalPager` (`contentPadding = PaddingValues(horizontal = 6.dp)`, `~97%` screen width, `204.dp` tall, `RoundedCornerShape(18.dp)`) with full-bleed artwork and a left-to-right dark gradient scrim.
    - Left overlay: `"FOR YOU"` accent label (`11.sp` Bold, `1.2.sp` tracking, no icon), bold title (`26.sp` ExtraBold), `Artist • Duration` (`13.sp`), pill `▶ Play` button (`36.dp`, `#FF2E93` fill, black text/icon), and working Favourite heart toggle (supports both library tracks and external `videoId` tracks via `HomeViewModel.toggleFavouriteTrack`).
    - Centered pagination indicator below: active accent pill (`20×5.dp`), inactive muted dots (`5×5.dp`).
-4. `quick-explore` — **`CategoryCards`**: Horizontal `LazyRow` of 4 dark bordered pills (`42.dp` tall, `RoundedCornerShape(12.dp)`, `#120E18` fill, white `10%` border, `#FF2E93` `18.dp` icon + white `14.sp` label): **Songs**, **Albums**, **Artists**, **Playlists** (no heading above).
+4. `quick-explore` — **`CategoryCards`**: Edge-to-edge horizontal `LazyRow` (`contentPadding = PaddingValues(horizontal = 16.dp)`) of 4 dark bordered pills (`42.dp` tall, `RoundedCornerShape(12.dp)`, `#120E18` fill, white `10%` border, `#FF2E93` `18.dp` icon + white `14.sp` label): **Songs**, **Albums**, **Artists**, **Playlists** (no heading above).
 5. `albums` — **`HomeAlbums`**:
    - `"Albums"` (`22.sp` Bold) header with `>` chevron (`onOpenLibrary("Albums")`).
-   - Horizontal `LazyRow` (`16.dp` spacing) of up to 12 albums derived from listening history (`recent`) with library fallback.
+   - Edge-to-edge horizontal `LazyRow` (`contentPadding = PaddingValues(horizontal = 16.dp)`, `16.dp` spacing) of up to 12 albums derived from listening history (`recent`) with library fallback.
    - **Vinyl-peek sleeve**: `140.dp` rounded (`12.dp`) album cover on left with a `Canvas`-drawn dark vinyl record (`126.dp`, concentric grooves + sheen) peeking out from behind the right edge (`164.dp` total width), followed by bold album title and muted artist name.
    - Prefetches the first 6 albums' full tracklists via `AlbumTracksCache` (`YouTubeMusicClient.shared.albumTracks`). Tapping opens `AlbumDetailPage`.
 6. `recent-played` — **`HomeRecentlyPlayedGrid`**:
    - `"Recently Played"` (`22.sp` Bold) header with `>` chevron (`RecentlyPlayedPage`).
-   - Compact **2-column grid** (`12.dp` row/column gaps) of up to 6 recent plays from `GET /api/history`: `56.dp` rounded (`10.dp`) thumbnail + bold `14.sp` title + muted `12.sp` artist.
+   - Swipeable `HorizontalPager` (`contentPadding = PaddingValues(horizontal = 16.dp)`, `pageSpacing = 14.dp`) paging across up to **24** recent plays from `GET /api/history` in **6-song 2-column × 3-row pages** (`56.dp` rounded `10.dp` thumbnail + bold `14.sp` title + muted `12.sp` artist), with matching centered pill/dot pagination indicators below.
 7. `empty-shelf` — Only when all sections are empty.
 8. `recommended-title` + `HomeTrackRow`s — Up to 20 tracks with instant optimistic favourite toggle (works for both library and `videoId`-only tracks).
 
@@ -252,5 +252,5 @@ Pure `#000000` dark background (no top wash). Real backend data only (never `sam
 | Welcome, login/signup, membership gate | `AuthScreens.kt` |
 | Profile menu, profile, account, settings, history, `PremiumBadge` | `AccountScreens.kt` |
 | Playback diagnostics terminal (mounted in `phoneOnly`) | `AttemptTerminal.kt` |
-| Browse all thumbnails (`browse_*.jpg`), genre photos (`genre_*.jpg`), Jamming icon (`ic_jamming.png`) | `app/src/main/res/drawable-nodpi/` & `drawable/` |
+| Browse all thumbnails (`browse_*.jpg`), genre photos (`genre_*.jpg`), nav icons (`ic_nav_home.png`, `ic_nav_search.png`, `ic_nav_library.png`, `ic_jamming.png`) | `app/src/main/res/drawable-nodpi/` & `drawable/` |
 | Custom back stack & navigation rules | `docs/NAVIGATION.md` |
