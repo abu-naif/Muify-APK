@@ -185,7 +185,8 @@ fun SettingsPage(
     onProfile: () -> Unit,
     onSave: (String, Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverSection: @Composable () -> Unit = {}
 ) {
     val user = settings?.user ?: account?.user
     val savedName = user?.displayName.orEmpty()
@@ -202,6 +203,7 @@ fun SettingsPage(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Settings", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+        serverSection()
         MembershipCard(user)
         Text(
             "Account & membership details  →",

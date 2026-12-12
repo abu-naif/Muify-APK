@@ -155,8 +155,12 @@ internal class HybridPlaybackCoordinator(
 
         val formats = withContext(Dispatchers.Default) { supportedAudioFormats }
         val requestId = UUID.randomUUID()
-        val isCaseA = libraryTrackId != null && statusLabel == "ready" && !directStreamUrl.isNullOrBlank()
-        if (isCaseA) {
+        // Without a server the race has a single runner: NewPipe direct extraction.
+        val serverEnabled = ServerConfig.current().connected
+        val isCaseA = serverEnabled && libraryTrackId != null && statusLabel == "ready" && !directStreamUrl.isNullOrBlank()
+        if (!serverEnabled) {
+            d.terminal("Route: no server connected → NewPipe direct only.")
+        } else if (isCaseA) {
             d.terminal("Route: Case A (ready + streamUrl) → Muify direct first (1.5s head start before NewPipe).")
         } else {
             d.terminal("Route: Case B (status=$statusLabel, streamUrl=${if (directStreamUrl != null) "yes" else "no"}) → racing /api/playback/prepare vs NewPipe.")
@@ -320,6 +324,7 @@ internal class HybridPlaybackCoordinator(
         }
 
         val server = launchCandidate(if (isCaseA) "Muify direct" else "Muify server") {
+            if (!serverEnabled) return@launchCandidate null
             if (isCaseA && libraryTrackId != null) {
                 d.terminal("Muify direct: waiting for first audio byte (1.5s head start before NewPipe)…")
                 try {

@@ -29,6 +29,10 @@ class AccountViewModel : ViewModel() {
     init { refresh() }
 
     fun refresh() {
+        if (!ServerConfig.current().connected) {
+            mutableState.value = AccountState()
+            return
+        }
         viewModelScope.launch {
             try {
                 val account = withContext(Dispatchers.IO) { repository.currentAccount() }

@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -23,7 +26,10 @@ data class HomeState(
 class HomeViewModel : ViewModel() {
     val repository = MuifyBackend.repository
     // No stored session means the welcome screen is the first frame. Home waits for a cookie.
-    private val mutableState = MutableStateFlow(HomeState(needsSignIn = !repository.hasSession()))
+    // Without a server there is nothing to sign in to, so Home opens straight away.
+    private val mutableState = MutableStateFlow(
+        HomeState(needsSignIn = ServerConfig.current().connected && !repository.hasSession())
+    )
     val state = mutableState.asStateFlow()
     private var requestInFlight = false
     private var epoch = 0
@@ -31,6 +37,10 @@ class HomeViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
+            ServerConfig.state.map { it.mode to it.url }.distinctUntilChanged().drop(1).collect { resetForServer() }
+        }
+        viewModelScope.launch {
+            if (!ServerConfig.current().connected) return@launch
             val cachedRecommendations = withContext(Dispatchers.IO) {
                 runCatching { repository.cachedRecommendations() }.getOrDefault(emptyList())
             }
@@ -47,6 +57,7 @@ class HomeViewModel : ViewModel() {
             }
         }
         viewModelScope.launch {
+            if (!ServerConfig.current().connected) return@launch
             val cached = withContext(Dispatchers.IO) {
                 runCatching { repository.cachedHome() }.getOrNull()
             }
@@ -64,7 +75,24 @@ class HomeViewModel : ViewModel() {
             }
             if (mutableState.value.data === cached) maybeRequestRecommendations(cached)
         }
-        if (!mutableState.value.needsSignIn) {
+        if (ServerConfig.current().connected && !mutableState.value.needsSignIn) {
+            refresh()
+            refreshPlayed()
+        }
+    }
+
+    /** The server address or mode changed: drop everything from the old one and start over. */
+    private fun resetForServer() {
+        epoch++
+        recommendationEpoch++
+        requestInFlight = false
+        if (!ServerConfig.current().connected) {
+            mutableState.value = HomeState()
+            return
+        }
+        val signedIn = repository.hasSession()
+        mutableState.value = HomeState(needsSignIn = !signedIn)
+        if (signedIn) {
             refresh()
             refreshPlayed()
         }

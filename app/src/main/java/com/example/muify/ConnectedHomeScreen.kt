@@ -133,13 +133,15 @@ fun ConnectedHomeScreen(
     onBrowse: (String) -> Unit = {},
     onOpenRecent: () -> Unit = {},
     onOpenGenres: () -> Unit = {},
-    onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) }
+    onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) },
+    standalone: Boolean = false,
+    onConnectServer: () -> Unit = {}
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     HomeContent(
         state, loader, onPlay, model::signIn, model::refresh, model::toggleFavourite,
         modifier, listState, onSearch, onProfile, premium, profileInitial, onOpenLibrary, onHome,
-        onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum
+        onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum, standalone, onConnectServer
     )
 }
 
@@ -164,7 +166,9 @@ internal fun HomeContent(
     onBrowse: (String) -> Unit = {},
     onOpenRecent: () -> Unit = {},
     onOpenGenres: () -> Unit = {},
-    onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) }
+    onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) },
+    standalone: Boolean = false,
+    onConnectServer: () -> Unit = {}
 ) {
     val data = state.data
     val currentOnPlay by rememberUpdatedState(onPlay)
@@ -231,8 +235,15 @@ internal fun HomeContent(
                 }
             }
         }
-        item(key = "quick-explore", contentType = "shortcuts") {
-            QuickExplore(onOpenLibrary)
+        if (standalone) {
+            item(key = "standalone", contentType = "standalone") {
+                StandaloneHomePanel(onSearch = onSearch, onConnect = onConnectServer)
+            }
+        } else {
+            // Quick Explore opens Library categories, which come from the server.
+            item(key = "quick-explore", contentType = "shortcuts") {
+                QuickExplore(onOpenLibrary)
+            }
         }
         if (albums.isNotEmpty()) {
             item(key = "albums", contentType = "albums") {

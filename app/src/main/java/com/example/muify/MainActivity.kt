@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import com.example.muify.ui.theme.MuifyColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
+import okhttp3.HttpUrl
 private val Background = MuifyColors.Background
 private val BackgroundBottom = MuifyColors.Background
 private val Surface = MuifyColors.Surface
@@ -206,6 +207,11 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var accountPage by rememberSaveable { mutableStateOf<String?>(null) }
     var authScreen by rememberSaveable { mutableStateOf("welcome") }
+    val server by ServerConfig.state.collectAsStateWithLifecycle()
+    // First launch: "choice" (server or not) then "address". Later edits use the server editor.
+    var setupStep by rememberSaveable { mutableStateOf("choice") }
+    var showServerEditor by rememberSaveable { mutableStateOf(false) }
+    var loginNext by remember { mutableStateOf(false) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     val playerProgressState = remember { mutableFloatStateOf(if (playerExpanded) 1f else 0f) }
     var playerAnimJob by remember { mutableStateOf<Job?>(null) }
@@ -264,6 +270,14 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         accountPage = page
     }
     fun goBack() {
+        if (showServerEditor) {
+            showServerEditor = false
+            return
+        }
+        if (server.mode == ServerMode.UNSET && setupStep != "choice") {
+            setupStep = "choice"
+            return
+        }
         if (menuOpen) {
             menuOpen = false
             return
@@ -304,7 +318,8 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         backHost?.backBridge?.onBack = {
             val onAuthForm = homeState.needsSignIn && authScreen != "welcome"
             val inApp = !homeState.needsSignIn && homeState.gate == null && (selectedTab != 0 || backStack.isNotEmpty())
-            val canGoBack = menuOpen || playerExpanded || accountState.confirmLogout || accountPage != null || onAuthForm || inApp
+            val inSetup = showServerEditor || (server.mode == ServerMode.UNSET && setupStep != "choice")
+            val canGoBack = inSetup || menuOpen || playerExpanded || accountState.confirmLogout || accountPage != null || onAuthForm || inApp
             if (!canGoBack) false else {
                 goBack()
                 true
@@ -320,7 +335,8 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
             menuOpen = false
             accountPage = null
             backStack.clear()
-            authScreen = "welcome"
+            authScreen = if (loginNext) "login" else "welcome"
+            loginNext = false
         } else if (sawSignIn) {
             sawSignIn = false
             accountModel.refresh()
@@ -338,7 +354,7 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     }
     LaunchedEffect(accountPage) {
         if (accountPage != "profile") accountModel.staySignedIn()
-        when (accountPage) {
+        if (server.connected) when (accountPage) {
             "settings" -> accountModel.loadSettings()
             "history" -> accountModel.loadHistory()
         }
@@ -359,8 +375,13 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         focusSearch = false
         openPlace(1, null)
     }
-    val toggleMenu = {
-        if (!homeState.needsSignIn) menuOpen = !menuOpen
+    // Without a server there is no account menu: the avatar opens Settings (server address).
+    val toggleMenu: () -> Unit = {
+        if (!server.connected) {
+            openPlace(selectedTab, "settings")
+        } else if (!homeState.needsSignIn) {
+            menuOpen = !menuOpen
+        }
     }
     val leaveAccount = {
         menuOpen = false
@@ -371,11 +392,48 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         homeModel.signedOut()
     }
     val fullPage = accountPage == "account" || accountPage == "history"
+    fun resetShell() {
+        menuOpen = false
+        accountPage = null
+        backStack.clear()
+        selectedTab = 0
+        libraryCategory = "menu"
+        libraryFromShortcut = false
+    }
+    val applyServer: (HttpUrl) -> Unit = { url ->
+        // A different server means a different account: drop the old session, caches and queue.
+        if (ServerConfig.current().url != url.toString().trimEnd('/')) {
+            homeModel.repository.forgetServerData()
+            playerModel.clearPlayback()
+        }
+        showServerEditor = false
+        resetShell()
+        loginNext = true
+        authScreen = "login"
+        ServerConfig.useServer(url)
+    }
+    val applyStandalone: () -> Unit = {
+        showServerEditor = false
+        resetShell()
+        ServerConfig.useStandalone()
+    }
+    val openServerEditor: () -> Unit = {
+        menuOpen = false
+        showServerEditor = true
+    }
+    var lastServer by remember { mutableStateOf(server) }
+    LaunchedEffect(server) {
+        if (server != lastServer) {
+            lastServer = server
+            accountModel.refresh()
+        }
+    }
 
     val pageBackdrop = rememberLayerBackdrop()
     var miniPlayerHeightPx by remember { mutableIntStateOf(0) }
     var navBarHeightPx by remember { mutableIntStateOf(0) }
-    val showShellRoot = !homeState.needsSignIn && homeState.gate == null
+    val showShellRoot = server.mode != ServerMode.UNSET && !showServerEditor &&
+        !homeState.needsSignIn && homeState.gate == null
     val showTabsRoot = showShellRoot && !fullPage
     val showPlayerRoot = showShellRoot && accountPage != "account"
     val playback by playerModel.state.collectAsStateWithLifecycle()
@@ -417,8 +475,35 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
         Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
         CompositionLocalProvider(LocalBackdropCapture provides true) {
         Box(Modifier.fillMaxSize()) {
-            if (homeState.needsSignIn) {
+            if (server.mode == ServerMode.UNSET) {
+                if (setupStep == "address") {
+                    ServerAddressScreen(
+                        initialUrl = server.url,
+                        onConnected = applyServer,
+                        onStandalone = applyStandalone,
+                        onBack = { setupStep = "choice" },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    ServerModeChoiceScreen(
+                        onUseServer = { setupStep = "address" },
+                        onStandalone = applyStandalone,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else if (showServerEditor) {
+                ServerAddressScreen(
+                    initialUrl = server.url,
+                    onConnected = applyServer,
+                    onStandalone = applyStandalone,
+                    onBack = { showServerEditor = false },
+                    modifier = Modifier.fillMaxSize(),
+                    standaloneLabel = "Use without a server"
+                )
+            } else if (homeState.needsSignIn) {
                 SignedOutScreens(
+                    serverLabel = server.url.substringAfter("://"),
+                    onServerSettings = openServerEditor,
                     screen = authScreen,
                     busy = homeState.busy,
                     error = homeState.error,
@@ -443,7 +528,14 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         Header(profileInitial, openSearch, toggleMenu, premium, onHome = { openPlace(0, null) }, showSearchIcon = false, linkLabel = "Search", onLink = openSearch)
                     }
-                    SettingsPage(
+                    if (!server.connected) StandaloneSettingsPage(
+                        settings = server,
+                        onChangeServer = openServerEditor,
+                        modifier = Modifier.fillMaxSize()
+                    ) else SettingsPage(
+                        serverSection = {
+                            ServerSettingsSection(server, onChangeServer = openServerEditor, onStandalone = applyStandalone)
+                        },
                         account = accountState.account,
                         settings = accountState.settings,
                         saving = accountState.saving,
@@ -550,6 +642,19 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
                             openedAlbumName = albumName
                             openedAlbumTracks = tracks
                             openPlace(0, "album")
+                        },
+                        standalone = !server.connected,
+                        onConnectServer = openServerEditor
+                    )
+                } else if (selectedTab == 2 && !server.connected) {
+                    ServerRequiredScreen(
+                        title = "Library needs a server",
+                        body = "Your songs, playlists and favourites are stored on your Muify server. Connect one to see them here.",
+                        onConnect = openServerEditor,
+                        modifier = Modifier.fillMaxSize(),
+                        header = {
+                            Header(profileInitial, openSearch, toggleMenu, premium, onHome = { openPlace(0, null) },
+                                showSearchIcon = false, linkLabel = "Search", onLink = openSearch)
                         }
                     )
                 } else if (selectedTab == 2) {

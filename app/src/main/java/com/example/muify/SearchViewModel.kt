@@ -15,7 +15,9 @@ interface MusicSearchSource {
 
 class NativeMusicSearchSource : MusicSearchSource {
     private val backend get() = MuifyBackend.repository
-    override suspend fun stored(query: String) = backend.searchStored(query)
+    // Saved songs live on the server. Without one, search is YouTube Music only and shows no error.
+    override suspend fun stored(query: String) =
+        if (ServerConfig.current().connected) backend.searchStored(query) else emptyList()
     override suspend fun catalogue(query: String, kind: MusicSearchKind) =
         YouTubeMusicClient.shared.search(query, kind)
     override suspend fun prepare(hit: MusicSearchHit) = backend.importSearchSong(hit)
@@ -56,7 +58,7 @@ class SearchViewModel(private val source: MusicSearchSource = NativeMusicSearchS
 
     /** One request, and only after the search page is open. A missing backend is a no-op. */
     fun loadPopular() {
-        if (popularStarted) return
+        if (popularStarted || !ServerConfig.current().connected) return
         popularStarted = true
         val repository = runCatching { MuifyBackend.repository }.getOrNull() ?: return
         val cached = runCatching { repository.cachedPopular() }.getOrDefault(emptyList())

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
@@ -63,21 +64,38 @@ fun SignedOutScreens(
     onShowSignup: () -> Unit,
     onSignIn: (String, String, String) -> Unit,
     onSignUp: (String, String, String, String, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverLabel: String = "",
+    onServerSettings: () -> Unit = {}
 ) {
-    if (screen == "welcome") {
-        WelcomeScreen(onShowLogin, onShowSignup, modifier)
-    } else {
-        AuthCard(
-            signup = screen == "signup",
-            busy = busy,
-            error = error,
-            onSubmitLogin = onSignIn,
-            onSubmitSignup = onSignUp,
-            onShowLogin = onShowLogin,
-            onShowSignup = onShowSignup,
-            modifier = modifier
-        )
+    Box(modifier) {
+        if (screen == "welcome") {
+            WelcomeScreen(onShowLogin, onShowSignup, Modifier.fillMaxSize())
+        } else {
+            AuthCard(
+                signup = screen == "signup",
+                busy = busy,
+                error = error,
+                onSubmitLogin = onSignIn,
+                onSubmitSignup = onSignUp,
+                onShowLogin = onShowLogin,
+                onShowSignup = onShowSignup,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        // Server address shortcut: the only way to fix a wrong address before signing in.
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp)
+                .clip(RoundedCornerShape(20.dp)).clickable(enabled = !busy, onClick = onServerSettings)
+                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (serverLabel.isNotBlank()) {
+                Text(serverLabel, color = mist, fontSize = 12.sp, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Icon(Icons.Outlined.Settings, contentDescription = "Server settings", tint = paper, modifier = Modifier.size(24.dp))
+        }
     }
 }
 

@@ -35,6 +35,7 @@ import kotlin.math.abs
 object MuifyBackend {
     @Volatile private var instance: HomeRepository? = null
     fun initialize(context: android.content.Context) {
+        ServerConfig.initialize(context)
         if (instance == null) synchronized(this) {
             if (instance == null) instance = HomeRepository(context.applicationContext)
         }
@@ -583,6 +584,7 @@ class PlaybackService : MediaSessionService() {
         listenGeneration++
         listenedSeconds = 0.0
         if (id.isNullOrBlank() || id.startsWith("pending:")) return
+        if (!ServerConfig.current().connected) return
         val generation = listenGeneration
         historyJob = scope.launch { reportPlayback(player, id, generation) }
     }

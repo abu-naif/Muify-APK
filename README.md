@@ -19,7 +19,7 @@ Related backend/website (do not edit from this app repo unless you mean to):
 ## Run
 
 1. Open the project in Android Studio.
-2. Point the device/emulator at the Muify server (Tailscale). Server URL lives in `HomeRepository.kt` as `SERVER`.
+2. On first launch the app asks whether to use a Muify server. Enter its address (stored by `ServerConfig.kt` in SharedPreferences `muify_server`), or continue without a server. Change it later from Settings or the gear on the sign-in screen.
 3. Build and install the **debug** variant.
 
 ```bash
@@ -56,7 +56,7 @@ Navigation is a small custom stack in `MainActivity` (`openPlace` / `goBack`), n
 
 ## Backend APIs the app uses
 
-Base URL: value of `SERVER` in `HomeRepository.kt`.
+Base URL: the address the user entered (`ServerConfig.baseUrl()`). Without a server, search uses YouTube Music directly and playback uses NewPipe only; Library, favourites, history, recommendations and device saves are off.
 
 | Call | Role |
 |------|------|

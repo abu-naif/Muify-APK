@@ -207,6 +207,10 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val item = player.getMediaItemAt(index)
         val track = mutableState.value.track ?: return
         if (mutableState.value.favouriteBusy) return
+        if (!ServerConfig.current().connected) {
+            mutableState.value = mutableState.value.copy(message = "Connect a Muify server to save favourites.")
+            return
+        }
         val mediaKey = item.mediaId
         val previous = track.favourite
         rememberFavourite(mediaKey, track.id, !previous)
@@ -268,6 +272,13 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun saveOnDevice() {
         val track = mutableState.value.track ?: return
         if (mutableState.value.savingId != null) return
+        if (!ServerConfig.current().connected || track.id.isBlank()) {
+            mutableState.value = mutableState.value.copy(
+                message = if (ServerConfig.current().connected) "This song is not in your library yet."
+                else "Connect a Muify server to save songs on this device."
+            )
+            return
+        }
         mutableState.value = mutableState.value.copy(savingId = track.id, message = null)
         viewModelScope.launch {
             try {
