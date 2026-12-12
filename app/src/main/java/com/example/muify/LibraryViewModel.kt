@@ -21,7 +21,9 @@ data class LibraryState(
     val error: String? = null,
     val openedTitle: String? = null,
     val openedTracks: List<HomeTrack>? = null,
-    val openedLoading: Boolean = false
+    val openedLoading: Boolean = false,
+    val playlistTrackKeys: Map<String, Set<String>> = emptyMap(),
+    val playlistBusyIds: Set<String> = emptySet()
 )
 
 class LibraryViewModel : ViewModel() {
@@ -82,9 +84,13 @@ class LibraryViewModel : ViewModel() {
             try {
                 val tracks = withContext(Dispatchers.IO) { repository.playlistTracks(playlist.id) }
                 if (token != playlistGeneration) return@launch
+                val keys = tracks.flatMap { t ->
+                    listOfNotNull(t.id.takeIf(String::isNotBlank), t.videoId?.takeIf { it.length == 11 })
+                }.toSet()
                 mutableState.update { current ->
-                    if (current.openedTitle != playlist.name) current
-                    else current.copy(openedTracks = tracks, openedLoading = false)
+                    val nextMap = current.playlistTrackKeys + (playlist.id to keys)
+                    if (current.openedTitle != playlist.name) current.copy(playlistTrackKeys = nextMap)
+                    else current.copy(openedTracks = tracks, openedLoading = false, playlistTrackKeys = nextMap)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -136,6 +142,100 @@ class LibraryViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    fun loadPlaylistMemberships() {
+        val current = mutableState.value
+        if (current.playlists.isEmpty() && !current.loading) {
+            refresh()
+        }
+        viewModelScope.launch {
+            val playlists = mutableState.value.playlists.ifEmpty {
+                runCatching { withContext(Dispatchers.IO) { repository.library().playlists } }.getOrDefault(emptyList())
+            }
+            playlists.forEach { playlist ->
+                if (mutableState.value.playlistTrackKeys.containsKey(playlist.id)) return@forEach
+                launch {
+                    val tracks = runCatching {
+                        withContext(Dispatchers.IO) { repository.playlistTracks(playlist.id) }
+                    }.getOrNull() ?: return@launch
+                    val keys = tracks.flatMap { t ->
+                        listOfNotNull(t.id.takeIf(String::isNotBlank), t.videoId?.takeIf { it.length == 11 })
+                    }.toSet()
+                    mutableState.update { state ->
+                        state.copy(playlistTrackKeys = state.playlistTrackKeys + (playlist.id to keys))
+                    }
+                }
+            }
+        }
+    }
+
+    fun setTrackInPlaylist(
+        playlistId: String,
+        track: HomeTrack,
+        add: Boolean,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val video = track.videoId.orEmpty()
+        if (track.id.isBlank() && video.length != 11) {
+            onResult(Result.failure(IllegalStateException("This song cannot be added to a playlist yet.")))
+            return
+        }
+        val trackKeys = listOfNotNull(track.id.takeIf(String::isNotBlank), video.takeIf { it.length == 11 }).toSet()
+        val prevKeys = mutableState.value.playlistTrackKeys[playlistId].orEmpty()
+        val optimisticKeys = if (add) prevKeys + trackKeys else prevKeys - trackKeys
+        val delta = if (add) 1 else -1
+        mutableState.update { state ->
+            state.copy(
+                playlistBusyIds = state.playlistBusyIds + playlistId,
+                playlistTrackKeys = state.playlistTrackKeys + (playlistId to optimisticKeys),
+                playlists = state.playlists.map { p ->
+                    if (p.id == playlistId) p.copy(count = (p.count + delta).coerceAtLeast(0)) else p
+                }
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val libraryId = track.id.takeIf(String::isNotBlank) ?: withContext(Dispatchers.IO) {
+                    repository.importSearchSong(
+                        MusicSearchHit(
+                            id = video,
+                            kind = MusicSearchKind.SONG,
+                            title = track.title.ifBlank { "Untitled" },
+                            artist = track.artist,
+                            thumbnail = track.artworkUrl,
+                            duration = track.duration,
+                            album = track.album
+                        )
+                    ).id
+                }
+                withContext(Dispatchers.IO) {
+                    if (add) repository.addTrackToPlaylist(playlistId, libraryId)
+                    else repository.removeTrackFromPlaylist(playlistId, libraryId)
+                }
+                val finalKeys = if (add) optimisticKeys + libraryId else optimisticKeys - libraryId
+                mutableState.update { state ->
+                    state.copy(
+                        playlistBusyIds = state.playlistBusyIds - playlistId,
+                        playlistTrackKeys = state.playlistTrackKeys + (playlistId to finalKeys)
+                    )
+                }
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { state ->
+                    state.copy(
+                        playlistBusyIds = state.playlistBusyIds - playlistId,
+                        playlistTrackKeys = state.playlistTrackKeys + (playlistId to prevKeys),
+                        playlists = state.playlists.map { p ->
+                            if (p.id == playlistId) p.copy(count = (p.count - delta).coerceAtLeast(0)) else p
+                        }
+                    )
+                }
                 onResult(Result.failure(e))
             }
         }
