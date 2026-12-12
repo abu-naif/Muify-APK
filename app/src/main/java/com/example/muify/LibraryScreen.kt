@@ -14,7 +14,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -66,7 +70,8 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     openedFromOutside: Boolean = false,
     onLeave: () -> Unit = {},
-    onOpenAlbum: ((String, List<HomeTrack>) -> Unit)? = null
+    onOpenAlbum: ((String, List<HomeTrack>) -> Unit)? = null,
+    onCreatePlaylist: () -> Unit = {}
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val openedNow = rememberUpdatedState(state.openedTitle)
@@ -98,39 +103,150 @@ fun LibraryScreen(
     val albums = remember(state.tracks) {
         groupLibrary(state.tracks.filter { it.album.isNotBlank() }) { it.album }
     }
-    val showMenu = state.openedTitle == null && category == "menu"
+    val validFilters = remember { listOf("Playlists", "Albums", "Artists") }
+    val activeFilter = category.takeIf { it in validFilters }
+
     Column(modifier.padding(horizontal = 16.dp).padding(bottom = LocalShellClearance.current)) {
-        Header(profileInitial, onSearch, onProfile, premium, onHome)
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Spotify-style "Your Library" header: Avatar + Title + Search + Create (+)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item(key = "title") {
-                if (!showMenu) {
-                    TextButton(onClick = {
-                        when {
-                            state.openedTitle != null -> model.closeOpened()
-                            openedFromOutside -> onLeave()
-                            else -> onCategory("menu")
-                        }
-                    }, contentPadding = PaddingValues(0.dp)) {
-                        Text("←  Back", color = pink)
-                    }
-                }
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(pink)
+                    .clickable(onClick = onProfile),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    when {
-                        state.openedTitle != null -> state.openedTitle.orEmpty()
-                        showMenu -> "Library"
-                        category == "Liked" -> "Liked Songs"
-                        else -> category
-                    },
-                    color = paper,
-                    fontSize = 28.sp,
+                    profileInitial.ifBlank { "M" },
+                    color = Color.Black,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "Your Library",
+                color = paper,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onSearch, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Search, contentDescription = "Search", tint = paper, modifier = Modifier.size(24.dp))
+            }
+            IconButton(onClick = onCreatePlaylist, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Add, contentDescription = "Create playlist", tint = paper, modifier = Modifier.size(26.dp))
+            }
+        }
+
+        // Spotify-style filter chips row: [Playlists] [Albums] [Artists], or [×] [ActiveFilter]
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when {
+                state.openedTitle != null -> {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(raised)
+                            .clickable { model.closeOpened() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Close", tint = paper, modifier = Modifier.size(18.dp))
+                    }
+                    Box(
+                        Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(pink)
+                            .clickable { model.closeOpened() }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            state.openedTitle.orEmpty(),
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                activeFilter != null -> {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(raised)
+                            .clickable {
+                                if (openedFromOutside) onLeave() else onCategory("menu")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Clear filter", tint = paper, modifier = Modifier.size(18.dp))
+                    }
+                    Box(
+                        Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(pink)
+                            .clickable {
+                                if (openedFromOutside) onLeave() else onCategory("menu")
+                            }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            activeFilter,
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                else -> {
+                    validFilters.forEach { label ->
+                        Box(
+                            Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(raised)
+                                .clickable { onCategory(label) }
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                color = paper,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (state.needsSignIn) {
                 item(key = "sign-in") { Text("Sign in to see your library.", color = pink) }
             }
@@ -159,155 +275,145 @@ fun LibraryScreen(
                 }
             } else if (state.loading && state.tracks.isEmpty() && state.playlists.isEmpty()) {
                 item(key = "placeholder") { LibraryPlaceholder() }
-            } else if (showMenu && !state.needsSignIn) {
-                item(key = "chips") {
-                    Spacer(Modifier.height(2.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Playlists", "Albums", "Artists", "Songs").forEachIndexed { index, label ->
-                            LibraryCategoryPill(
-                                label = label,
-                                highlighted = index == 0,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onCategory(label) }
-                            )
-                        }
+            } else if (!state.needsSignIn && activeFilter == null) {
+                item(key = "liked-playlist") {
+                    SpotifyLikedRow(count = state.favourites.size) {
+                        model.openCollection("Liked Songs", state.favourites)
                     }
-                    Spacer(Modifier.height(4.dp))
                 }
-                item(key = "liked-row") {
-                    LibraryCardRow(
-                        icon = Icons.Filled.Favorite,
-                        iconTint = pink,
-                        badgeColor = pink.copy(alpha = 0.14f),
-                        title = "Liked Songs",
-                        subtitle = "${state.favourites.size} songs",
-                        onClick = { onCategory("Liked") }
-                    )
-                }
-                item(key = "downloads-row") {
-                    LibraryCardRow(
-                        icon = Icons.Outlined.Download,
-                        iconTint = paper,
-                        badgeColor = raised,
-                        title = "Downloads",
-                        subtitle = "Saved on this phone",
-                        onClick = onDownloads
-                    )
-                }
-                item(key = "history-row") {
-                    LibraryCardRow(
-                        icon = Icons.Outlined.Schedule,
-                        iconTint = paper,
-                        badgeColor = raised,
-                        title = "Recently Played",
-                        subtitle = "History",
-                        onClick = onHistory
-                    )
-                }
-                item(key = "playlist-heading") {
-                    Spacer(Modifier.height(8.dp))
-                    Text("Your Playlists", color = paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                }
-                if (state.playlists.isEmpty()) {
-                    item(key = "empty-playlists") { Text("No playlists yet.", color = mist) }
-                }
-                items(state.playlists, key = { "playlist:${it.id}" }) { playlist ->
+                items(state.playlists, key = { "all-playlist:${it.id}" }) { playlist ->
                     PlaylistRow(playlist, loader) { model.openPlaylist(playlist) }
                 }
-            } else if (!state.needsSignIn && category == "Liked") {
-                if (state.favourites.isEmpty()) {
-                    item(key = "empty-liked") { Text("No liked songs yet.", color = mist) }
-                }
-                itemsIndexed(state.favourites, key = { _, track -> "liked:${track.id}" }) { index, track ->
-                    LibraryTrackRow(track, loader, onPlay = { onPlay(state.favourites, index) }) {
-                        model.toggleFavourite(track.id, onLibraryChanged)
+                items(albums, key = { "all-album:${it.first}" }) { (name, tracks) ->
+                    SpotifyAlbumRow(name, tracks, loader) {
+                        if (onOpenAlbum != null) onOpenAlbum(name, tracks)
+                        else model.openCollection(name, tracks)
                     }
                 }
-            } else if (!state.needsSignIn && category == "Songs") {
-                if (state.tracks.isEmpty()) {
-                    item(key = "empty-songs") {
-                        Text("No songs yet. Search for something and it will be kept here.", color = mist)
+                items(artists, key = { "all-artist:${it.first}" }) { (name, tracks) ->
+                    SpotifyArtistRow(name, tracks, loader) {
+                        model.openCollection(name, tracks)
                     }
                 }
-                itemsIndexed(state.tracks, key = { _, track -> "song:${track.id}" }) { index, track ->
-                    LibraryTrackRow(track, loader, onPlay = { onPlay(state.tracks, index) }) {
-                        model.toggleFavourite(track.id, onLibraryChanged)
-                    }
-                }
-            } else if (!state.needsSignIn && category == "Playlists") {
-                item(key = "favourites") {
-                    LibraryMenuRow(Icons.Outlined.FavoriteBorder, "Favourites", "${state.favourites.size} songs") {
-                        model.openCollection("Favourites", state.favourites)
+            } else if (!state.needsSignIn && activeFilter == "Playlists") {
+                item(key = "liked-playlist-only") {
+                    SpotifyLikedRow(count = state.favourites.size) {
+                        model.openCollection("Liked Songs", state.favourites)
                     }
                 }
                 if (state.playlists.isEmpty()) {
-                    item(key = "empty-playlists-page") { Text("No playlists yet.", color = mist) }
+                    item(key = "empty-playlists-page") { Text("No playlists yet. Tap + to create one.", color = mist) }
                 }
                 items(state.playlists, key = { "playlist-page:${it.id}" }) { playlist ->
                     PlaylistRow(playlist, loader) { model.openPlaylist(playlist) }
                 }
-            } else if (!state.needsSignIn && category == "Artists") {
+            } else if (!state.needsSignIn && activeFilter == "Artists") {
                 if (artists.isEmpty()) item(key = "empty-artists") { Text("No artists yet.", color = mist) }
                 items(artists, key = { "artist:${it.first}" }) { (name, tracks) ->
-                    LibraryMenuRow(Icons.Outlined.Person, name, "${tracks.size} songs", showDivider = false) {
+                    SpotifyArtistRow(name, tracks, loader) {
                         model.openCollection(name, tracks)
                     }
                 }
             } else if (!state.needsSignIn) {
                 if (albums.isEmpty()) {
                     item(key = "empty-albums") {
-                        Text("Album names appear when a download includes them.", color = mist)
+                        Text("Album names appear when songs include album metadata.", color = mist)
                     }
                 }
                 items(albums, key = { "album:${it.first}" }) { (name, tracks) ->
-                    val coverUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
-                    val artist = tracks.firstOrNull()?.artist.orEmpty()
-                    val countText = if (tracks.size == 1) "1 song" else "${tracks.size} songs"
-                    val subtitle = if (artist.isNotBlank()) "$artist · $countText" else countText
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .clickable {
-                                if (onOpenAlbum != null) onOpenAlbum(name, tracks)
-                                else model.openCollection(name, tracks)
-                            },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AsyncImage(
-                            model = coverUrl,
-                            contentDescription = name,
-                            imageLoader = loader,
-                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(raised),
-                            contentScale = ContentScale.Crop
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                name,
-                                color = paper,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                subtitle,
-                                color = mist,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowForwardIos,
-                            contentDescription = null,
-                            tint = mist,
-                            modifier = Modifier.size(14.dp)
-                        )
+                    SpotifyAlbumRow(name, tracks, loader) {
+                        if (onOpenAlbum != null) onOpenAlbum(name, tracks)
+                        else model.openCollection(name, tracks)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpotifyLikedRow(count: Int, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Brush.linearGradient(listOf(MuifyColors.TopColor, pink))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Liked Songs", color = paper, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Playlist · $count ${if (count == 1) "song" else "songs"}", color = mist, fontSize = 13.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SpotifyAlbumRow(name: String, tracks: List<HomeTrack>, loader: ImageLoader, onClick: () -> Unit) {
+    val coverUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+    val artist = tracks.firstOrNull()?.artist.orEmpty()
+    val subtitle = if (artist.isNotBlank()) "Album · $artist" else "Album · ${tracks.size} songs"
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AsyncImage(
+            model = coverUrl,
+            contentDescription = name,
+            imageLoader = loader,
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(raised),
+            contentScale = ContentScale.Crop
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = paper, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SpotifyArtistRow(name: String, tracks: List<HomeTrack>, loader: ImageLoader, onClick: () -> Unit) {
+    val coverUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(raised),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!coverUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = name,
+                    imageLoader = loader,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Icon(Icons.Outlined.Person, contentDescription = null, tint = mist, modifier = Modifier.size(26.dp))
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = paper, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Artist", color = mist, fontSize = 13.sp, maxLines = 1)
         }
     }
 }

@@ -23,7 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.History
@@ -67,6 +69,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import com.example.muify.ui.theme.MuifyColors
 import androidx.compose.ui.unit.sp
 
@@ -235,7 +240,14 @@ fun SearchScreen(
     initialQuery: String = "",
     onInitialQueryConsumed: () -> Unit = {},
     onBindBack: ((() -> Boolean)?) -> Unit = {},
-    listState: LazyListState = rememberLazyListState()
+    listState: LazyListState = rememberLazyListState(),
+    jamRoom: JamRoomState? = null,
+    onAddToJam: ((HomeTrack) -> Unit)? = null,
+    onOpenJam: (() -> Unit)? = null,
+    onLeaveJam: (() -> Unit)? = null,
+    playingTrack: HomeTrack? = null,
+    isPlaying: Boolean = false,
+    onTogglePlay: () -> Unit = {}
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val popular by model.popular.collectAsStateWithLifecycle()
@@ -377,6 +389,41 @@ fun SearchScreen(
             },
             focusRequester = focusRequester
         )
+        if (jamRoom != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(browseAccent.copy(alpha = 0.14f))
+                    .border(1.dp, browseAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .clickable(enabled = onOpenJam != null) { onOpenJam?.invoke() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(browseAccent))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Jam · ${jamRoom.code} (${jamRoom.participantCount}) · Tap + to queue",
+                    color = browseText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onLeaveJam != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Leave",
+                        color = browseAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onLeaveJam() }.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(12.dp))
         AnimatedContent(
             targetState = atTop,
@@ -458,17 +505,6 @@ fun SearchScreen(
                     state.songsError?.let { error ->
                         item(key = "songs-error", contentType = "message") { Text(error, color = browseMuted) }
                     }
-                    if (category == "All" && songs.isNotEmpty()) {
-                        item(key = "top-result", contentType = "heading") {
-                            SearchTopResult(songs.first(), loader, state.preparingId, onPlay = {
-                                keyboard?.hide()
-                                when (val song = songs.first()) {
-                                    is CombinedSong.Stored -> model.play(song.track)
-                                    is CombinedSong.Remote -> model.play(song.hit)
-                                }
-                            })
-                        }
-                    }
                     if (songs.isNotEmpty()) {
                         item(key = "songs-title", contentType = "heading") {
                             SearchSectionTitle("Songs", if (category == "All") "See all \u203a" else null) {
@@ -479,10 +515,40 @@ fun SearchScreen(
                     items(songs, key = { it.key }, contentType = { "song" }) { song ->
                         val preparing = state.preparingId == song.preparingId ||
                             (song is CombinedSong.Stored && state.preparingId == song.track.id)
+                        val jamAddHandler: (() -> Unit)? = if (jamRoom != null && onAddToJam != null) {
+                            {
+                                keyboard?.hide()
+                                val track = when (song) {
+                                    is CombinedSong.Stored -> song.track
+                                    is CombinedSong.Remote -> HomeTrack(
+                                        id = "",
+                                        title = song.hit.title.ifBlank { "Untitled" },
+                                        artist = song.hit.artist,
+                                        artworkUrl = song.hit.thumbnail,
+                                        favourite = false,
+                                        duration = song.hit.duration,
+                                        videoId = song.hit.id.takeIf { it.length == 11 },
+                                        status = "external",
+                                        album = song.hit.album
+                                    )
+                                }
+                                onAddToJam(track)
+                            }
+                        } else null
+                        val songPlaying = isPlaying && when (song) {
+                            is CombinedSong.Stored -> isSameTrack(song.track, playingTrack)
+                            is CombinedSong.Remote -> playingTrack != null && (
+                                (!playingTrack.videoId.isNullOrBlank() && playingTrack.videoId == song.hit.id) ||
+                                    (playingTrack.title.equals(song.hit.title, ignoreCase = true) &&
+                                        playingTrack.artist.equals(song.hit.artist, ignoreCase = true))
+                            )
+                        }
                         SearchResultRow(song.title, song.artist, song.artwork, loader,
-                            preparing = preparing, showPlay = true) {
+                            preparing = preparing, showPlay = true, isPlaying = songPlaying, onAddToJam = jamAddHandler) {
                             keyboard?.hide()
-                            when (song) {
+                            if (songPlaying) {
+                                onTogglePlay()
+                            } else when (song) {
                                 is CombinedSong.Stored -> model.play(song.track)
                                 is CombinedSong.Remote -> model.play(song.hit)
                             }
@@ -567,20 +633,34 @@ private fun SearchDiscover(
     listState: LazyListState,
     modifier: Modifier = Modifier
 ) {
-    val discoverChips = remember {
-        listOf("Reggae", "Pop", "Jazz", "Peaceful", "Soothing", "Soft", "Hip Hop")
-    }
     val browseCards = remember {
         listOf(
-            BrowseAllCard("Live Events", R.drawable.browse_live_events, isNew = true),
-            BrowseAllCard("Desi", R.drawable.browse_desi),
-            BrowseAllCard("Love", R.drawable.browse_love),
-            BrowseAllCard("Instrumental", R.drawable.browse_instrumental),
-            BrowseAllCard("Acoustic", R.drawable.browse_acoustic),
-            BrowseAllCard("Chill", R.drawable.browse_chill),
-            BrowseAllCard("Hip Hop", R.drawable.browse_hiphop),
-            BrowseAllCard("Workout", R.drawable.browse_workout)
+            BrowseAllCard("Live Events", "live concert performance music", Color(0xFF47122D), isNew = true),
+            BrowseAllCard("Desi", "desi bollywood hits", Color(0xFF3A1230)),
+            BrowseAllCard("Love", "romantic love songs", Color(0xFF4A102A)),
+            BrowseAllCard("Instrumental", "instrumental music", Color(0xFF1F1634)),
+            BrowseAllCard("Acoustic", "acoustic unplugged songs", Color(0xFF28172E)),
+            BrowseAllCard("Chill", "chill lofi beats", Color(0xFF181D33)),
+            BrowseAllCard("Hip Hop", "hip hop rap hits", Color(0xFF331526)),
+            BrowseAllCard("Workout", "workout gym music", Color(0xFF3B1221))
         )
+    }
+    var browseThumbs by remember { mutableStateOf(BrowseAllThumbnailCache.snapshot()) }
+    LaunchedEffect(Unit) {
+        browseCards.forEach { card ->
+            if (BrowseAllThumbnailCache.get(card.title) == null) {
+                val url = withContext(Dispatchers.IO) {
+                    runCatching {
+                        YouTubeMusicClient.shared.search(card.query, MusicSearchKind.SONG)
+                            .firstNotNullOfOrNull { it.thumbnail?.takeIf(String::isNotBlank) }
+                    }.getOrNull()
+                }
+                if (!url.isNullOrBlank()) {
+                    BrowseAllThumbnailCache.put(card.title, url)
+                    browseThumbs = BrowseAllThumbnailCache.snapshot()
+                }
+            }
+        }
     }
     LazyColumn(
         modifier.fillMaxWidth(),
@@ -588,38 +668,6 @@ private fun SearchDiscover(
         contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        item(key = "discover-new") {
-            Text(
-                "Discover Something New",
-                color = browseText,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(14.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                discoverChips.forEach { chip ->
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.09f))
-                            .clickable { onQuery(chip) }
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            chip,
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-        }
         item(key = "browse-all") {
             Text(
                 "Browse all",
@@ -637,6 +685,8 @@ private fun SearchDiscover(
                         row.forEach { card ->
                             BrowseAllTile(
                                 card = card,
+                                thumbnailUrl = browseThumbs[card.title],
+                                loader = loader,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onQuery(card.title) }
                             )
@@ -679,15 +729,25 @@ private fun SearchDiscover(
     }
 }
 
+private object BrowseAllThumbnailCache {
+    private val map = ConcurrentHashMap<String, String>()
+    fun get(title: String): String? = map[title]
+    fun put(title: String, url: String) { map[title] = url }
+    fun snapshot(): Map<String, String> = map.toMap()
+}
+
 private data class BrowseAllCard(
     val title: String,
-    val drawableRes: Int,
+    val query: String,
+    val fallbackTint: Color,
     val isNew: Boolean = false
 )
 
 @Composable
 private fun BrowseAllTile(
     card: BrowseAllCard,
+    thumbnailUrl: String?,
+    loader: ImageLoader,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -696,15 +756,22 @@ private fun BrowseAllTile(
         modifier
             .height(118.dp)
             .clip(shape)
-            .background(MuifyColors.Surface)
+            .background(
+                Brush.linearGradient(
+                    listOf(card.fallbackTint, MuifyColors.Surface)
+                )
+            )
             .clickable(onClick = onClick)
     ) {
-        Image(
-            painter = painterResource(card.drawableRes),
-            contentDescription = card.title,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
-        )
+        if (!thumbnailUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = thumbnailUrl,
+                contentDescription = card.title,
+                imageLoader = loader,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -1037,6 +1104,8 @@ private fun SearchResultRow(
     preparing: Boolean = false,
     artShape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(10.dp),
     showPlay: Boolean = false,
+    isPlaying: Boolean = false,
+    onAddToJam: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -1049,18 +1118,46 @@ private fun SearchResultRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = browseText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                title,
+                color = if (isPlaying) browseAccent else browseText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(subtitle, color = browseMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (onAddToJam != null && !preparing) {
+            Box(
+                Modifier
+                    .padding(end = 8.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(browseAccent.copy(alpha = 0.16f))
+                    .border(1.dp, browseAccent.copy(alpha = 0.45f), CircleShape)
+                    .clickable(onClick = onAddToJam),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = "Add to Jam queue", tint = browseAccent, modifier = Modifier.size(18.dp))
+            }
         }
         when {
             preparing -> CircularProgressIndicator(Modifier.size(22.dp), color = browseAccent, strokeWidth = 2.dp)
             showPlay -> Box(
-                Modifier.size(34.dp).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (isPlaying) browseAccent else Color.Transparent)
+                    .border(1.dp, if (isPlaying) browseAccent else Color.White.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = browseText,
-                    modifier = Modifier.size(18.dp))
+                Icon(
+                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = if (isPlaying) Color.Black else browseText,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

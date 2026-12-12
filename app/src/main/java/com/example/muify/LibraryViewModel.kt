@@ -112,6 +112,35 @@ class LibraryViewModel : ViewModel() {
         mutableState.update { it.copy(openedTitle = null, openedTracks = null, openedLoading = false) }
     }
 
+    fun createPlaylist(
+        name: String,
+        description: String = "",
+        onResult: (Result<LibraryPlaylist>) -> Unit = {}
+    ) {
+        val clean = name.trim()
+        if (clean.isBlank()) {
+            onResult(Result.failure(IllegalArgumentException("Give the playlist a name.")))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val created = withContext(Dispatchers.IO) { repository.createPlaylist(clean, description) }
+                mutableState.update { current ->
+                    current.copy(
+                        playlists = listOf(created) + current.playlists.filterNot { it.id == created.id },
+                        error = null
+                    )
+                }
+                refresh()
+                onResult(Result.success(created))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
     fun toggleFavourite(id: String, onChanged: () -> Unit = {}) {
         viewModelScope.launch {
             try {

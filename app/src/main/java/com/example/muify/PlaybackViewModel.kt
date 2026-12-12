@@ -266,7 +266,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     put("isPlaying", true)
                 })
             } else {
-                mutableState.value = mutableState.value.copy(message = "Only the Jam host can change tracks right now.")
+                mutableState.value = mutableState.value.copy(
+                    message = "You're in a Jam. Leave the Jam to play your own music."
+                )
             }
             return
         }
@@ -285,7 +287,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         pendingSelection = items[index].mediaId
         // Show the chosen song on the bar before the session finishes swapping.
         mutableState.value = mutableState.value.copy(
-            queue = tracks, index = index, playlistName = playlistName, playing = false, buffering = true,
+            queue = tracks, index = index, playlistName = playlistName, playing = playNow, buffering = true,
             error = null, message = null, upNextIndices = emptyList()
         )
         loadLyricsFor(tracks[index])
@@ -508,7 +510,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private fun publish(rebuildQueue: Boolean = false) {
         val player = controller ?: return
         val expected = pendingSelection
-        if (expected != null && player.currentMediaItem?.mediaId != expected) return
+        if (expected != null && player.currentMediaItem?.mediaId != expected && !player.isPlaying) return
         pendingSelection = null
         val previous = mutableState.value
         val queue = if (!rebuildQueue) previous.queue else (0 until player.mediaItemCount).map { index ->
@@ -533,6 +535,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val index = player.currentMediaItemIndex.coerceAtLeast(0)
         val queueOrderChanged = rebuildQueue || previous.index != index ||
             previous.repeat != player.repeatMode || previous.shuffle != player.shuffleModeEnabled
+        val activeTrack = queue.getOrNull(index)
+        val waitingForAudio = activeTrack.isWaitingForAudio() &&
+            !player.isPlaying && player.playbackState != Player.STATE_READY
         mutableState.value = previous.copy(
             queue = queue, index = index, playlistName = player.currentMediaItem?.playlistName(),
             upNextIndices = if (!queueOrderChanged) previous.upNextIndices else buildList {
@@ -544,11 +549,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                         player.shuffleModeEnabled)
                 }
             },
-            playing = !queue.getOrNull(index).isWaitingForAudio() &&
-                player.playerError == null && player.playWhenReady && player.playbackState != Player.STATE_ENDED,
-            buffering = queue.getOrNull(index).isWaitingForAudio() || player.playbackState == Player.STATE_BUFFERING,
+            playing = player.playerError == null && player.playbackState != Player.STATE_ENDED &&
+                (player.isPlaying || (!waitingForAudio && player.playWhenReady)),
+            buffering = waitingForAudio || player.playbackState == Player.STATE_BUFFERING,
             shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
-            error = if (!queue.getOrNull(index).isWaitingForAudio() && player.playerError != null && !deviceHasInternet()) {
+            error = if (!waitingForAudio && player.playerError != null && !deviceHasInternet()) {
                 "Could not play this song. Check your connection and try Play again."
             } else null
         )

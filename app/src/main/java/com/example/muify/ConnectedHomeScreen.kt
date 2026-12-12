@@ -25,7 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Album
@@ -138,14 +141,17 @@ fun ConnectedHomeScreen(
     onOpenGenres: () -> Unit = {},
     onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) },
     standalone: Boolean = false,
-    onConnectServer: () -> Unit = {}
+    onConnectServer: () -> Unit = {},
+    playingTrack: HomeTrack? = null,
+    isPlaying: Boolean = false,
+    onTogglePlay: () -> Unit = {}
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     HomeContent(
         state, loader, onPlay, model::signIn, model::refresh, model::toggleFavourite,
         modifier, listState, onSearch, onProfile, premium, profileInitial, onOpenLibrary, onHome,
         onHistory, onBrowse, onOpenRecent, onOpenGenres, onOpenAlbum, standalone, onConnectServer,
-        model::toggleFavouriteTrack
+        model::toggleFavouriteTrack, playingTrack, isPlaying, onTogglePlay
     )
 }
 
@@ -173,7 +179,10 @@ internal fun HomeContent(
     onOpenAlbum: (String, List<HomeTrack>) -> Unit = { _, tracks -> onPlay(tracks, 0) },
     standalone: Boolean = false,
     onConnectServer: () -> Unit = {},
-    onFavouriteTrack: ((HomeTrack) -> Unit)? = null
+    onFavouriteTrack: ((HomeTrack) -> Unit)? = null,
+    playingTrack: HomeTrack? = null,
+    isPlaying: Boolean = false,
+    onTogglePlay: () -> Unit = {}
 ) {
     val data = state.data
     val currentOnPlay by rememberUpdatedState(onPlay)
@@ -242,6 +251,9 @@ internal fun HomeContent(
                     context = artworkContext,
                     sizePx = heroPx,
                     favouriteEnabled = !state.loading,
+                    playingTrack = playingTrack,
+                    isPlaying = isPlaying,
+                    onTogglePlay = onTogglePlay,
                     onPlay = { index ->
                         val track = spotlight[index]
                         val playIndex = currentRecommended.indexOfFirst {
@@ -262,10 +274,6 @@ internal fun HomeContent(
                 Box(Modifier.padding(horizontal = 16.dp)) {
                     StandaloneHomePanel(onSearch = onSearch, onConnect = onConnectServer)
                 }
-            }
-        } else {
-            item(key = "quick-explore", contentType = "shortcuts") {
-                CategoryCards(onOpenLibrary)
             }
         }
         if (albums.isNotEmpty()) {
@@ -326,10 +334,13 @@ internal fun HomeContent(
                     }
                 }
                 val canFavourite = !state.loading && (track.id.isNotBlank() || track.videoId.orEmpty().length == 11)
+                val rowPlaying = isPlaying && isSameTrack(track, playingTrack)
                 Box(Modifier.padding(horizontal = 16.dp)) {
                     HomeTrackRow(
                         track, loader, artworkContext, thumbPx, canFavourite, rowIndication,
-                        playTrack, favouriteTrack
+                        isPlaying = rowPlaying,
+                        onPlay = if (rowPlaying) onTogglePlay else playTrack,
+                        onFavourite = favouriteTrack
                     )
                 }
             }
@@ -955,6 +966,9 @@ private fun HomeHeroCarousel(
     context: Context,
     sizePx: Int,
     favouriteEnabled: Boolean,
+    playingTrack: HomeTrack?,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit,
     onPlay: (Int) -> Unit,
     onFavourite: (HomeTrack) -> Unit
 ) {
@@ -970,13 +984,15 @@ private fun HomeHeroCarousel(
             modifier = Modifier.fillMaxWidth()
         ) { page ->
             val track = tracks[page]
+            val cardPlaying = isPlaying && isSameTrack(track, playingTrack)
             RecommendedCard(
                 track = track,
                 loader = loader,
                 context = context,
                 sizePx = sizePx,
                 favouriteEnabled = favouriteEnabled && (track.id.isNotBlank() || track.videoId.orEmpty().length == 11),
-                onPlay = { onPlay(page) },
+                isPlaying = cardPlaying,
+                onPlay = { if (cardPlaying) onTogglePlay() else onPlay(page) },
                 onFavourite = { onFavourite(track) }
             )
         }
@@ -1008,6 +1024,7 @@ private fun RecommendedCard(
     context: Context,
     sizePx: Int,
     favouriteEnabled: Boolean,
+    isPlaying: Boolean,
     onPlay: () -> Unit,
     onFavourite: () -> Unit
 ) {
@@ -1108,13 +1125,13 @@ private fun RecommendedCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        Icons.Filled.PlayArrow,
+                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = null,
                         tint = Color.Black,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        "Play",
+                        if (isPlaying) "Pause" else "Play",
                         color = Color.Black,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -1128,7 +1145,7 @@ private fun RecommendedCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        if (track.favourite) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
                         contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
                         tint = if (track.favourite) pink else Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size(22.dp)
@@ -1279,6 +1296,7 @@ private fun HomeTrackRow(
     thumbPx: Int,
     enabled: Boolean,
     indication: Indication,
+    isPlaying: Boolean = false,
     onPlay: () -> Unit,
     onFavourite: () -> Unit
 ) {
@@ -1302,7 +1320,14 @@ private fun HomeTrackRow(
             contentScale = ContentScale.Crop
         )
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(track.title, color = paper, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                track.title,
+                color = if (isPlaying) pink else paper,
+                fontSize = 15.sp,
+                fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(
                 listOf(track.artist, length).filter { it.isNotBlank() }.joinToString(" · "),
                 color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -1318,7 +1343,7 @@ private fun HomeTrackRow(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                if (track.favourite) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
                 contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
                 tint = if (track.favourite) pink else Color.White.copy(alpha = 0.55f),
                 modifier = Modifier.size(if (track.favourite) 22.dp else 20.dp)
@@ -1326,12 +1351,28 @@ private fun HomeTrackRow(
         }
         Spacer(Modifier.width(4.dp))
         Box(
-            Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = onPlay),
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (isPlaying) pink else Color.White.copy(alpha = 0.08f))
+                .clickable(onClick = onPlay),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Outlined.PlayArrow, contentDescription = "Play", tint = paper, modifier = Modifier.size(18.dp))
+            Icon(
+                if (isPlaying) Icons.Filled.Pause else Icons.Outlined.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = if (isPlaying) Color.Black else paper,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
+}
+
+internal fun isSameTrack(a: HomeTrack?, b: HomeTrack?): Boolean {
+    if (a == null || b == null) return false
+    if (a.id.isNotBlank() && b.id.isNotBlank()) return a.id == b.id
+    if (!a.videoId.isNullOrBlank() && !b.videoId.isNullOrBlank()) return a.videoId == b.videoId
+    return a.title.equals(b.title, ignoreCase = true) && a.artist.equals(b.artist, ignoreCase = true)
 }
 
 @Composable

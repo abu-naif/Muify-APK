@@ -710,9 +710,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        session?.player?.let { PlaybackStore.write(this, it) }
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        session?.player?.let { player ->
+            PlaybackStore.write(this, player)
+            player.playWhenReady = false
+            player.pause()
+            player.stop()
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {

@@ -28,6 +28,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -127,6 +129,8 @@ fun MiniPlayer(
     hideProgressBar: () -> Boolean = { false },
     transparentBackground: () -> Boolean = { false },
     contentSlideOffsetPx: () -> Float = { 0f },
+    jamActive: Boolean = false,
+    onJam: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val track = state.track ?: return
@@ -155,13 +159,25 @@ fun MiniPlayer(
     val dragStartNow by rememberUpdatedState(onDragStart)
     val dragDeltaNow by rememberUpdatedState(onDragDelta)
     val dragEndNow by rememberUpdatedState(onDragEnd)
+    val cardShape = RoundedCornerShape(14.dp)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+    ) {
     Column(
-        modifier.fillMaxWidth()
+        Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .border(
+                width = 1.dp,
+                color = if (transparentBackground()) Color.Transparent else Color.White.copy(alpha = 0.10f),
+                shape = cardShape
+            )
             .clickable(onClick = onOpen)
             .drawBehind {
                 if (!transparentBackground()) {
                     drawRect(animatedBarColor)
-                    drawRect(Color.White.copy(alpha = 0.08f), size = size.copy(height = 1.dp.toPx()))
                 }
             }
     ) {
@@ -198,33 +214,46 @@ fun MiniPlayer(
                 }
             }
             }
+            if (onJam != null) {
+                IconButton(
+                    onClick = onJam,
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    JamConnectIcon(
+                        active = jamActive,
+                        tint = if (jamActive) playerAccent else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
             IconButton(
                 onClick = onFavourite,
                 enabled = (track.id.isNotBlank() || track.videoId.orEmpty().length == 11) && !state.favouriteBusy,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(42.dp)
             ) {
                 Icon(
-                    if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
+                    if (track.favourite) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
+                    contentDescription = if (track.favourite) "Remove from liked songs" else "Add to liked songs",
                     tint = if (track.favourite) playerAccent else Color.White,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
             IconButton(
                 onClick = onToggle,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(42.dp)
             ) {
                 Icon(
                     if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     contentDescription = if (state.playing) "Pause" else "Play",
                     tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(31.dp)
                 )
             }
         }
         Box(Modifier.graphicsLayer { alpha = if (hideProgressBar()) 0f else 1f }) {
             PlaybackSeekBar(progress, onSeek, hairline = true)
         }
+    }
     }
 }
 
@@ -242,6 +271,7 @@ fun ExpandedPlayer(
     lyrics: StateFlow<LyricsState>? = null,
     onRetryLyrics: () -> Unit = {},
     onOpenJam: (() -> Unit)? = null,
+    jamActive: Boolean = false,
     jamLabel: String = "Start / Join Jam"
 ) {
     val track = state.track ?: return
@@ -680,37 +710,59 @@ fun ExpandedPlayer(
                             Spacer(Modifier.height(2.dp))
                             MarqueeText(sourceName, color = playerText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Box(Modifier.align(Alignment.CenterEnd)) {
-                            Box(
-                                Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(iconCircleColor)
-                                    .clickable { menuOpen = true },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Outlined.MoreVert,
-                                    contentDescription = "More",
-                                    tint = playerText,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false },
-                                containerColor = lerpColor(animatedTopColor, playerBackground, 0.35f)
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(saveLabel, color = playerText) },
-                                    onClick = { menuOpen = false; onSave() },
-                                    enabled = state.savingId != track.id
-                                )
-                                if (onOpenJam != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(jamLabel, color = playerText) },
-                                        onClick = { menuOpen = false; onDismiss(); onOpenJam() }
+                        Row(
+                            Modifier.align(Alignment.CenterEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onOpenJam != null) {
+                                Box(
+                                    Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (jamActive) playerAccent.copy(alpha = 0.24f) else iconCircleColor)
+                                        .clickable { onOpenJam() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    JamConnectIcon(
+                                        active = jamActive,
+                                        tint = if (jamActive) playerAccent else playerText,
+                                        modifier = Modifier.size(21.dp)
                                     )
+                                }
+                            }
+                            Box {
+                                Box(
+                                    Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(iconCircleColor)
+                                        .clickable { menuOpen = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.MoreVert,
+                                        contentDescription = "More",
+                                        tint = playerText,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false },
+                                    containerColor = lerpColor(animatedTopColor, playerBackground, 0.35f)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(saveLabel, color = playerText) },
+                                        onClick = { menuOpen = false; onSave() },
+                                        enabled = state.savingId != track.id
+                                    )
+                                    if (onOpenJam != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(jamLabel, color = playerText) },
+                                            onClick = { menuOpen = false; onOpenJam() }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -739,10 +791,10 @@ fun ExpandedPlayer(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
+                                if (track.favourite) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
+                                contentDescription = if (track.favourite) "Remove from liked songs" else "Add to liked songs",
                                 tint = if (track.favourite) animatedAccentColor else playerText,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -1378,7 +1430,7 @@ private fun PlaybackSeekBar(
     val seek by rememberUpdatedState(onSeek)
     val bar: @Composable () -> Unit = {
         Box(
-            Modifier.fillMaxWidth().height(if (hairline && !besideTimes) 2.dp else 24.dp)
+            Modifier.fillMaxWidth().height(if (hairline && !besideTimes) 3.5.dp else 24.dp)
                 .semantics {
                     contentDescription = "Seek song"
                     setProgress { value ->
@@ -1412,7 +1464,7 @@ private fun PlaybackSeekBar(
                 val played = playedFraction(current, dragFraction.value)
                 val y = size.height / 2f
                 // Inset the rounded caps by half a stroke so they stay within the bar bounds.
-                val stroke = if (hairline) 1.2.dp.toPx() else 3.dp.toPx()
+                val stroke = if (hairline) 3.dp.toPx() else 4.5.dp.toPx()
                 val inset = if (hairline) 0f else if (besideTimes) 4.dp.toPx() else stroke / 2f
                 val travel = (size.width - inset * 2).coerceAtLeast(0f)
                 val end = inset + travel
@@ -1657,4 +1709,71 @@ private suspend fun extractArtworkPalette(
 private fun formatPlaybackTime(milliseconds: Long): String {
     val seconds = milliseconds.coerceAtLeast(0) / 1000
     return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}
+
+/** Spotify-style Connect / Jam speaker + device icon drawn cleanly at any size. */
+@Composable
+fun JamConnectIcon(
+    active: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (w * 0.085f).coerceAtLeast(1.6f)
+        // Left desktop/screen outline (open on right side behind speaker)
+        val screenPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.56f, h * 0.24f)
+            lineTo(w * 0.14f, h * 0.24f)
+            lineTo(w * 0.14f, h * 0.70f)
+            lineTo(w * 0.44f, h * 0.70f)
+        }
+        drawPath(
+            screenPath,
+            color = tint,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
+        // Base stand line
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.82f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.44f, h * 0.82f),
+            strokeWidth = stroke,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        // Right rounded speaker housing
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.52f, h * 0.18f),
+            size = androidx.compose.ui.geometry.Size(w * 0.38f, h * 0.68f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, w * 0.08f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+        )
+        // Tweeter dot
+        drawCircle(
+            color = tint,
+            radius = w * 0.04f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.71f, h * 0.36f)
+        )
+        // Woofer ring
+        drawCircle(
+            color = tint,
+            radius = w * 0.095f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.71f, h * 0.62f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke * 0.9f)
+        )
+        // Live pulsing indicator dot when Jam is active
+        if (active) {
+            drawCircle(
+                color = MuifyColors.Accent,
+                radius = w * 0.085f,
+                center = androidx.compose.ui.geometry.Offset(w * 0.88f, h * 0.14f)
+            )
+        }
+    }
 }

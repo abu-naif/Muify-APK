@@ -318,6 +318,14 @@ class HomeRepository(context: Context? = null) {
         request("/api/playlists/" + encoded(id)).getValue("tracks").jsonArray.map { parseTrack(it.jsonObject) }
     }
 
+    suspend fun createPlaylist(name: String, description: String = ""): LibraryPlaylist = withContext(Dispatchers.Default) {
+        val payload = request("/api/playlists", buildJsonObject {
+            put("name", name.trim())
+            if (description.isNotBlank()) put("description", description.trim())
+        })
+        parsePlaylist(payload)
+    }
+
     private fun writeCachedLibrary(payload: String) {
         val file = libraryCacheFile ?: return
         synchronized(cacheLock) {

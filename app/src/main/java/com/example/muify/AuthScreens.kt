@@ -86,16 +86,12 @@ fun SignedOutScreens(
             )
         }
         // Server address shortcut: the only way to fix a wrong address before signing in.
-        Row(
+        Box(
             Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp)
-                .clip(RoundedCornerShape(20.dp)).clickable(enabled = !busy, onClick = onServerSettings)
-                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(40.dp)
+                .clip(CircleShape).clickable(enabled = !busy, onClick = onServerSettings),
+            contentAlignment = Alignment.Center
         ) {
-            if (serverLabel.isNotBlank()) {
-                Text(serverLabel, color = mist, fontSize = 12.sp, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
-                Spacer(Modifier.width(8.dp))
-            }
             Icon(Icons.Outlined.Settings, contentDescription = "Server settings", tint = paper, modifier = Modifier.size(24.dp))
         }
     }

@@ -34,11 +34,21 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.outlined.Add
 import kotlinx.coroutines.Job
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -207,6 +217,7 @@ fun MuifyApp(
 ) {
     val homeModel: HomeViewModel = viewModel()
     val playerModel: PlaybackViewModel = viewModel()
+    val libraryModel: LibraryViewModel = viewModel()
     val jamState by playerModel.jam.collectAsStateWithLifecycle()
     // Do not create SearchViewModel or index the library on a Home-only launch.
     LaunchedEffect(homeModel, playerModel) {
@@ -380,11 +391,12 @@ fun MuifyApp(
             selectedTab = 0
         }
     }
+    var jamSheetOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(initialJamCode, homeState.needsSignIn, homeState.gate) {
         val code = initialJamCode ?: return@LaunchedEffect
         if (homeState.needsSignIn || homeState.gate != null) return@LaunchedEffect
         playerModel.joinJam(code)
-        openPlace(selectedTab, "jam")
+        jamSheetOpen = true
         onJamCodeConsumed()
     }
     LaunchedEffect(accountPage) {
@@ -400,6 +412,10 @@ fun MuifyApp(
     val premium = if (homeState.needsSignIn) false else user?.isPremium() ?: true
     var focusSearch by rememberSaveable { mutableStateOf(false) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
+    var showCreatePlaylist by rememberSaveable { mutableStateOf(false) }
+    var createPlaylistName by rememberSaveable { mutableStateOf("") }
+    var createPlaylistBusy by remember { mutableStateOf(false) }
+    var createPlaylistError by remember { mutableStateOf<String?>(null) }
     val openSearch = {
         focusSearch = true
         openPlace(1, null)
@@ -638,6 +654,10 @@ fun MuifyApp(
                     onSelectTrack = playerModel::jamSelectTrack,
                     onRemoveTrack = playerModel::jamRemoveTrack,
                     onAddTrack = playerModel::jamAddTrack,
+                    onSearchSongs = {
+                        focusSearch = true
+                        openPlace(1, null)
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
                 "downloads" -> DownloadsScreen(
@@ -690,7 +710,10 @@ fun MuifyApp(
                             openPlace(0, "album")
                         },
                         standalone = !server.connected,
-                        onConnectServer = openServerEditor
+                        onConnectServer = openServerEditor,
+                        playingTrack = playback.track,
+                        isPlaying = playback.playing,
+                        onTogglePlay = playerModel::toggle
                     )
                 } else if (selectedTab == 2 && !server.connected) {
                     ServerRequiredScreen(
@@ -704,7 +727,6 @@ fun MuifyApp(
                         }
                     )
                 } else if (selectedTab == 2) {
-                    val libraryModel: LibraryViewModel = viewModel()
                     LibraryScreen(
                         model = libraryModel,
                         loader = playerModel.imageLoader,
@@ -732,9 +754,13 @@ fun MuifyApp(
                             openedAlbumName = albumName
                             openedAlbumTracks = tracks
                             openPlace(2, "album")
+                        },
+                        onCreatePlaylist = {
+                            createPlaylistError = null
+                            showCreatePlaylist = true
                         }
                     )
-                } else if (selectedTab == 1) {
+                } else {
                     val searchModel: SearchViewModel = viewModel()
                     LaunchedEffect(homeModel, searchModel) {
                         homeModel.state
@@ -764,23 +790,14 @@ fun MuifyApp(
                         initialQuery = searchSeed,
                         onInitialQueryConsumed = { searchSeed = "" },
                         onBindBack = { consumeSearchBack = it },
-                        listState = searchListState
-                    )
-                } else {
-                    JamPage(
-                        state = jamState,
-                        loader = playerModel.imageLoader,
-                        shareLink = playerModel::jamShareLink,
-                        onBack = { openPlace(0, null) },
-                        onStart = playerModel::startJam,
-                        onJoin = playerModel::joinJam,
-                        onLeave = playerModel::leaveJam,
-                        onEnd = playerModel::endJam,
-                        onToggleGuestControl = playerModel::jamToggleGuestControl,
-                        onSelectTrack = playerModel::jamSelectTrack,
-                        onRemoveTrack = playerModel::jamRemoveTrack,
-                        onAddTrack = playerModel::jamAddTrack,
-                        modifier = Modifier.fillMaxSize()
+                        listState = searchListState,
+                        jamRoom = jamState.room,
+                        onAddToJam = playerModel::jamAddTrack,
+                        onOpenJam = { jamSheetOpen = true },
+                        onLeaveJam = playerModel::leaveJam,
+                        playingTrack = playback.track,
+                        isPlaying = playback.playing,
+                        onTogglePlay = playerModel::toggle
                     )
                 }
                 }
@@ -790,21 +807,32 @@ fun MuifyApp(
         }
 
         }
-        if (menuOpen) {
+        AnimatedVisibility(
+            visible = menuOpen,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180))
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.55f))
                     .clickable(interactionSource = menuDismiss, indication = null) { menuOpen = false }
             )
-            ProfileMenu(
+        }
+        AnimatedVisibility(
+            visible = menuOpen,
+            enter = slideInHorizontally(animationSpec = tween(260)) { -it },
+            exit = slideOutHorizontally(animationSpec = tween(220)) { -it },
+            modifier = Modifier.align(Alignment.CenterStart)
+        ) {
+            ProfileSidebarDrawer(
                 account = accountState.account,
                 onProfile = { openPlace(selectedTab, "profile") },
+                onHistory = { openPlace(selectedTab, "history") },
                 onAccount = { openPlace(selectedTab, "account") },
                 onSettings = { openPlace(selectedTab, "settings") },
                 onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 58.dp, end = 16.dp),
-                onJam = { openPlace(3, null) },
+                onJam = { menuOpen = false; jamSheetOpen = true },
                 jamLabel = jamState.room?.let { "Jam · ${it.code} (${it.participantCount})" } ?: "Jam session"
             )
         }
@@ -895,7 +923,8 @@ fun MuifyApp(
                 hideCoverArtwork = readMorphing,
                 lyrics = playerModel.lyrics,
                 onRetryLyrics = playerModel::retryLyrics,
-                onOpenJam = { openPlace(3, null) },
+                onOpenJam = { jamSheetOpen = true },
+                jamActive = jamState.room != null,
                 jamLabel = jamState.room?.let { "Open Jam · ${it.code} (${it.participantCount})" } ?: "Start / Join Jam"
             )
         }
@@ -969,6 +998,8 @@ fun MuifyApp(
                     hideProgressBar = { playerProgressState.floatValue > 0.001f },
                     transparentBackground = { playerProgressState.floatValue > 0.001f },
                     contentSlideOffsetPx = { miniSlideOffsetPx.floatValue },
+                    jamActive = jamState.room != null,
+                    onJam = { jamSheetOpen = true },
                     modifier = Modifier.graphicsLayer {
                         val p = playerProgressState.floatValue.coerceIn(0f, 1f)
                         translationY = -p * currentCollapsedTopPx
@@ -999,8 +1030,174 @@ fun MuifyApp(
             ) {
                 BottomNavigation(
                     selectedTab = selectedTab,
-                    onTabSelected = { openPlace(it, null) }
+                    onTabSelected = { openPlace(it, null) },
+                    onCreatePlaylist = {
+                        createPlaylistError = null
+                        showCreatePlaylist = true
+                    }
                 )
+            }
+        }
+
+        // Spotify-style Jam bottom sheet with smooth vertical popup animation
+        AnimatedVisibility(
+            visible = jamSheetOpen,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        jamSheetOpen = false
+                    }
+            )
+        }
+        AnimatedVisibility(
+            visible = jamSheetOpen,
+            enter = slideInVertically(animationSpec = tween(280)) { it },
+            exit = slideOutVertically(animationSpec = tween(220)) { it },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            JamPage(
+                state = jamState,
+                loader = playerModel.imageLoader,
+                shareLink = playerModel::jamShareLink,
+                onBack = { jamSheetOpen = false },
+                onStart = playerModel::startJam,
+                onJoin = playerModel::joinJam,
+                onLeave = playerModel::leaveJam,
+                onEnd = playerModel::endJam,
+                onToggleGuestControl = playerModel::jamToggleGuestControl,
+                onSelectTrack = playerModel::jamSelectTrack,
+                onRemoveTrack = playerModel::jamRemoveTrack,
+                onAddTrack = playerModel::jamAddTrack,
+                onSearchSongs = {
+                    jamSheetOpen = false
+                    if (playerProgressState.floatValue > 0.1f) animatePlayerTo(false)
+                    focusSearch = true
+                    openPlace(1, null)
+                }
+            )
+        }
+
+        // Spotify-style Create Playlist bottom sheet with smooth slide-up animation
+        AnimatedVisibility(
+            visible = showCreatePlaylist,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        if (!createPlaylistBusy) showCreatePlaylist = false
+                    }
+            )
+        }
+        AnimatedVisibility(
+            visible = showCreatePlaylist,
+            enter = slideInVertically(animationSpec = tween(260)) { it },
+            exit = slideOutVertically(animationSpec = tween(200)) { it },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(Color(0xFF120E18))
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 22.dp)
+                    .padding(top = 10.dp, bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.24f))
+                    )
+                }
+                Text("Create playlist", color = Foreground, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Give your playlist a name. It is saved to your account.",
+                    color = Muted,
+                    fontSize = 13.sp
+                )
+                OutlinedTextField(
+                    value = createPlaylistName,
+                    onValueChange = { if (it.length <= 80) createPlaylistName = it },
+                    singleLine = true,
+                    placeholder = { Text("My playlist", color = Muted.copy(alpha = 0.55f)) },
+                    enabled = !createPlaylistBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Foreground,
+                        unfocusedTextColor = Foreground,
+                        focusedContainerColor = Color(0xFF1B1524),
+                        unfocusedContainerColor = Color(0xFF1B1524),
+                        focusedBorderColor = Accent,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                        cursorColor = Accent
+                    )
+                )
+                createPlaylistError?.let { err ->
+                    Text(err, color = Accent, fontSize = 12.sp)
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(enabled = !createPlaylistBusy) { showCreatePlaylist = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Cancel", color = Foreground, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Button(
+                        enabled = !createPlaylistBusy && createPlaylistName.isNotBlank(),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Accent,
+                            contentColor = Color.Black,
+                            disabledContainerColor = Accent.copy(alpha = 0.35f),
+                            disabledContentColor = Color.Black.copy(alpha = 0.6f)
+                        ),
+                        onClick = {
+                            createPlaylistBusy = true
+                            createPlaylistError = null
+                            libraryModel.createPlaylist(createPlaylistName) { result ->
+                                createPlaylistBusy = false
+                                result.onSuccess {
+                                    createPlaylistName = ""
+                                    showCreatePlaylist = false
+                                    openPlace(2, null)
+                                    libraryCategory = "Playlists"
+                                }.onFailure { err ->
+                                    createPlaylistError = err.message ?: "Could not create playlist."
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            if (createPlaylistBusy) "Creating…" else "Create",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }
@@ -1042,24 +1239,24 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
             .height(44.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onHome),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (premium) Accent else MuifyColors.Placeholder)
+                .clickable(onClick = onProfile),
+            contentAlignment = Alignment.Center
         ) {
-            MuifyLogo(Modifier.size(28.dp))
-            Spacer(Modifier.width(8.dp))
             Text(
-                text = "Muify",
-                fontSize = 20.sp,
+                text = initial,
+                color = if (premium) MuifyColors.OnAccent else Foreground,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
-                color = Foreground
+                fontSize = 14.sp
             )
         }
 
-        Spacer(Modifier.weight(1f))
-
         if (linkLabel != null && onLink != null) {
+            Spacer(Modifier.width(8.dp))
             Text(
                 linkLabel,
                 color = Color(0xFFCECECE),
@@ -1067,6 +1264,7 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onLink).padding(horizontal = 8.dp, vertical = 8.dp)
             )
         } else if (onBell != null) {
+            Spacer(Modifier.width(4.dp))
             Box(
                 Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBell),
                 contentAlignment = Alignment.Center
@@ -1083,6 +1281,7 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
                 )
             }
         } else if (showSearchIcon) {
+            Spacer(Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.Outlined.Search,
                 contentDescription = "Search",
@@ -1091,20 +1290,20 @@ fun Header(initial: String = "N", onSearch: () -> Unit = {}, onProfile: () -> Un
             )
         }
 
-        Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(if (premium) Accent else MuifyColors.Placeholder)
-                .clickable(onClick = onProfile),
-            contentAlignment = Alignment.Center
+        Spacer(Modifier.weight(1f))
+
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onHome),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            MuifyLogo(Modifier.size(28.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = initial,
-                color = if (premium) MuifyColors.OnAccent else Foreground,
+                text = "Muify",
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
+                letterSpacing = (-0.4).sp,
+                color = Foreground
             )
         }
     }
@@ -1375,54 +1574,120 @@ fun JammingComingSoonScreen(
 @Composable
 fun BottomNavigation(
     selectedTab: Int,
-    onTabSelected: (Int) -> Unit
+    onTabSelected: (Int) -> Unit,
+    onCreatePlaylist: () -> Unit = {}
 ) {
     val tabs = listOf(
         "Home" to R.drawable.ic_nav_home,
         "Search" to R.drawable.ic_nav_search,
-        "Library" to R.drawable.ic_nav_library,
-        "Jamming" to R.drawable.ic_jamming
+        "Library" to R.drawable.ic_nav_library
     )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MuifyColors.BottomNav)
+            .background(MuifyColors.BottomNav.copy(alpha = 0.86f))
             .navigationBarsPadding()
     ) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp),
+                .height(64.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.Bottom
+            verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, (title, iconRes) ->
                 val selected = index == selectedTab
-                val color = if (selected) Accent else MuifyColors.Muted.copy(alpha = 0.72f)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onTabSelected(index) }
-                        .padding(top = 6.dp, bottom = 1.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                val color = if (selected) Accent else MuifyColors.Muted.copy(alpha = 0.78f)
+                BounceNavItem(
+                    label = title,
+                    color = color,
+                    selected = selected,
+                    onClick = { onTabSelected(index) },
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         painter = painterResource(iconRes),
                         contentDescription = title,
                         tint = color,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        title,
-                        color = color,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
+            BounceNavItem(
+                label = "Create",
+                color = MuifyColors.Muted.copy(alpha = 0.88f),
+                selected = false,
+                onClick = onCreatePlaylist,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "Create playlist",
+                    tint = MuifyColors.Muted.copy(alpha = 0.88f),
+                    modifier = Modifier.size(27.dp)
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun BounceNavItem(
+    label: String,
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pulse = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.82f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f),
+        label = "navPressScale"
+    )
+    Column(
+        modifier = modifier
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    scope.launch {
+                        pulse.snapTo(0.82f)
+                        pulse.animateTo(
+                            1.14f,
+                            animationSpec = spring(dampingRatio = 0.45f, stiffness = 900f)
+                        )
+                        pulse.animateTo(
+                            1f,
+                            animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f)
+                        )
+                    }
+                    onClick()
+                }
+            )
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.graphicsLayer {
+                val s = pressScale * pulse.value
+                scaleX = s
+                scaleY = s
+            }
+        ) {
+            icon()
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
     }
 }
 

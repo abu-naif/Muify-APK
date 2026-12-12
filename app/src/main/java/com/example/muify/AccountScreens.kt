@@ -8,7 +8,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +41,90 @@ private val accent = MuifyColors.Accent
 private val menu = MuifyColors.OverflowMenu
 
 @Composable
+fun ProfileSidebarDrawer(
+    account: AccountSnapshot?,
+    onProfile: () -> Unit,
+    onHistory: () -> Unit,
+    onAccount: () -> Unit,
+    onSettings: () -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+    onJam: (() -> Unit)? = null,
+    jamLabel: String = "Jam session"
+) {
+    val user = account?.user
+    val initial = user?.displayName?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "M" }
+    Column(
+        modifier
+            .fillMaxHeight()
+            .fillMaxWidth(0.82f)
+            .widthIn(max = 320.dp)
+            .background(MuifyColors.BottomNav)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 18.dp)
+    ) {
+        // Spotify-style profile header card (Image 4)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(card)
+                .clickable(onClick = onProfile)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(accent),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(initial, color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    user?.displayName.orEmpty().ifBlank { "Muify" },
+                    color = paper,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text("View profile", color = mist, fontSize = 13.sp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Spacer(Modifier.height(12.dp))
+        DrawerRow(Icons.Outlined.History, "Recents", onHistory)
+        if (onJam != null) DrawerRow(Icons.Outlined.Group, jamLabel, onJam)
+        DrawerRow(Icons.Outlined.Person, "Account", onAccount)
+        DrawerRow(Icons.Outlined.Settings, "Settings and privacy", onSettings)
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Spacer(Modifier.height(8.dp))
+        DrawerRow(Icons.AutoMirrored.Outlined.Logout, "Log out", onLogout, gold)
+    }
+}
+
+@Composable
+private fun DrawerRow(icon: ImageVector, label: String, onClick: () -> Unit, color: Color = paper) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(label, color = color, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
 fun ProfileMenu(
     account: AccountSnapshot?,
     onProfile: () -> Unit,
@@ -44,42 +135,7 @@ fun ProfileMenu(
     onJam: (() -> Unit)? = null,
     jamLabel: String = "Jam session"
 ) {
-    val user = account?.user
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        modifier
-            .width(228.dp)
-            .clip(shape)
-            .background(menu)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Text(
-            user?.displayName.orEmpty(),
-            color = paper,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            "@${user?.username.orEmpty()}",
-            color = mist,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-        Column(Modifier.padding(top = 10.dp).fillMaxWidth()) {
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            Spacer(Modifier.height(4.dp))
-            if (onJam != null) MenuRow(jamLabel, onJam)
-            MenuRow("Profile", onProfile)
-            MenuRow("Account", onAccount)
-            MenuRow("Settings", onSettings)
-            MenuRow("Log out", onLogout, gold)
-        }
-    }
+    ProfileSidebarDrawer(account, onProfile, onProfile, onAccount, onSettings, onLogout, modifier, onJam, jamLabel)
 }
 
 @Composable
