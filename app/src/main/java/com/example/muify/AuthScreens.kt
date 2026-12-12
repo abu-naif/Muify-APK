@@ -66,16 +66,18 @@ fun SignedOutScreens(
     onSignUp: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier,
     serverLabel: String = "",
-    onServerSettings: () -> Unit = {}
+    onServerSettings: () -> Unit = {},
+    authConfig: AuthConfig = AuthConfig()
 ) {
     Box(modifier) {
         if (screen == "welcome") {
-            WelcomeScreen(onShowLogin, onShowSignup, Modifier.fillMaxSize())
+            WelcomeScreen(onShowLogin, onShowSignup, authConfig.registrationEnabled, Modifier.fillMaxSize())
         } else {
             AuthCard(
                 signup = screen == "signup",
                 busy = busy,
                 error = error,
+                authConfig = authConfig,
                 onSubmitLogin = onSignIn,
                 onSubmitSignup = onSignUp,
                 onShowLogin = onShowLogin,
@@ -100,7 +102,7 @@ fun SignedOutScreens(
 }
 
 @Composable
-private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier) {
+private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, registrationEnabled: Boolean, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(pageCount = { welcomePages.size })
     Box(modifier.fillMaxSize().background(MuifyColors.Background)) {
         Canvas(Modifier.fillMaxSize()) {
@@ -139,21 +141,33 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit, modifier: 
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Row(
-                Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(24.dp))
-                    .background(accent)
-                    .clickable(onClick = onCreate),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Get Started", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            if (registrationEnabled) {
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(24.dp))
+                        .background(accent)
+                        .clickable(onClick = onCreate),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Get Started", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
             Box(
-                Modifier.fillMaxWidth().height(52.dp).muifyGlass(RoundedCornerShape(26.dp)).clickable(onClick = onSignIn),
+                Modifier.fillMaxWidth().height(52.dp)
+                    .then(
+                        if (registrationEnabled) Modifier.muifyGlass(RoundedCornerShape(26.dp))
+                        else Modifier.clip(RoundedCornerShape(24.dp)).background(accent)
+                    )
+                    .clickable(onClick = onSignIn),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Log In", color = paper, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                Text(
+                    "Log In",
+                    color = if (registrationEnabled) paper else Color.Black,
+                    fontWeight = if (registrationEnabled) FontWeight.Medium else FontWeight.SemiBold,
+                    fontSize = 16.sp
+                )
             }
         }
     }
@@ -221,6 +235,7 @@ private fun AuthCard(
     signup: Boolean,
     busy: Boolean,
     error: String?,
+    authConfig: AuthConfig,
     onSubmitLogin: (String, String, String) -> Unit,
     onSubmitSignup: (String, String, String, String, String) -> Unit,
     onShowLogin: () -> Unit,
@@ -233,7 +248,8 @@ private fun AuthCard(
     var invitation by remember(signup) { mutableStateOf("") }
     var otp by remember(signup) { mutableStateOf("") }
     var password by remember(signup) { mutableStateOf("") }
-    val ready = username.isNotBlank() && password.isNotEmpty() && (!signup || name.isNotBlank())
+    val inviteOk = !signup || !authConfig.invitationRequired || invitation.isNotBlank()
+    val ready = username.isNotBlank() && password.isNotEmpty() && (!signup || name.isNotBlank()) && inviteOk
     AuthCenter(modifier) {
         Column(
             Modifier
@@ -245,6 +261,22 @@ private fun AuthCard(
         ) {
             Text("Muify", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
+            if (signup && !authConfig.registrationEnabled) {
+                Text("Sign-up disabled", color = paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "New account registration is currently disabled by the administrator.",
+                    color = mist, fontSize = 14.sp, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(22.dp))
+                Button(
+                    onClick = onShowLogin,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = inkText)
+                ) { Text("Sign in", fontWeight = FontWeight.SemiBold) }
+                return@Column
+            }
             Text(
                 if (signup) "Create account" else "Welcome back",
                 color = paper,
@@ -254,7 +286,10 @@ private fun AuthCard(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                if (signup) "A private shelf on this Muify server." else "Sign in to your music on this server.",
+                if (signup) {
+                    if (authConfig.firstUser) "The first account created on this server becomes the administrator."
+                    else "A private shelf on this Muify server."
+                } else "Sign in to your music on this server.",
                 color = mist,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center
@@ -271,7 +306,9 @@ private fun AuthCard(
                     "Authenticator code (if enabled)", otp, { if (it.length <= 6) otp = it },
                     enabled = !busy, keyboard = KeyboardType.Number
                 )
-                if (signup) AuthField("Invitation code (if required)", invitation, { invitation = it }, enabled = !busy)
+                if (signup && authConfig.invitationRequired) {
+                    AuthField("Invitation code", invitation, { invitation = it }, enabled = !busy)
+                }
                 AuthField("Password", password, { password = it }, password = true, enabled = !busy)
             }
             if (!error.isNullOrBlank()) {
@@ -281,7 +318,7 @@ private fun AuthCard(
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
-                    if (signup) onSubmitSignup(name, email, username, invitation, password)
+                    if (signup) onSubmitSignup(name, email, username, if (authConfig.invitationRequired) invitation else "", password)
                     else onSubmitLogin(username, password, otp)
                 },
                 enabled = !busy && ready,
@@ -299,21 +336,23 @@ private fun AuthCard(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (signup) "Already have an account? " else "New here? ",
-                    color = mist,
-                    fontSize = 14.sp
-                )
-                Text(
-                    if (signup) "Sign in" else "Create account",
-                    color = gold,
-                    fontSize = 14.sp,
-                    modifier = Modifier.clickable(enabled = !busy) {
-                        if (signup) onShowLogin() else onShowSignup()
-                    }
-                )
+            if (signup || authConfig.registrationEnabled) {
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (signup) "Already have an account? " else "New here? ",
+                        color = mist,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        if (signup) "Sign in" else "Create account",
+                        color = gold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.clickable(enabled = !busy) {
+                            if (signup) onShowLogin() else onShowSignup()
+                        }
+                    )
+                }
             }
         }
     }

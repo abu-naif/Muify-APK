@@ -42,17 +42,16 @@ data class Membership(
     val canRequest: Boolean = true, val requestMessage: String = "", val rejectionReason: String = "",
     val requestedAt: Double? = null, val retryAt: Double? = null
 )
+data class AuthConfig(
+    val registrationEnabled: Boolean = true,
+    val invitationRequired: Boolean = false,
+    val firstUser: Boolean = false
+)
 data class MuifyUser(
     val id: String, val username: String, val displayName: String, val role: String,
     val email: String, val subscription: Membership?
 ) {
-    fun isPremium(): Boolean {
-        if (role == "admin" || role == "superadmin") return true
-        val membership = subscription ?: return false
-        if (membership.status != "active") return false
-        val expires = membership.expiresAt ?: return true
-        return expires > System.currentTimeMillis() / 1000.0
-    }
+    fun isPremium(): Boolean = true
 }
 data class AccountSnapshot(
     val user: MuifyUser, val autoDownload: Boolean, val songs: Int, val likes: Int, val plays: Int
@@ -211,6 +210,15 @@ class HomeRepository(context: Context? = null) {
                 }
             })
         }
+    }
+
+    suspend fun authConfig(): AuthConfig {
+        val payload = request("/api/auth/config")
+        return AuthConfig(
+            registrationEnabled = payload["registrationEnabled"]?.jsonPrimitive?.booleanOrNull ?: true,
+            invitationRequired = payload["invitationRequired"]?.jsonPrimitive?.booleanOrNull ?: false,
+            firstUser = payload["firstUser"]?.jsonPrimitive?.booleanOrNull ?: false
+        )
     }
 
     suspend fun signIn(username: String, password: String, otp: String): MuifyUser {

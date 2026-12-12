@@ -21,6 +21,7 @@ data class HomeState(
     val busy: Boolean = false,
     val recommended: List<HomeTrack> = emptyList(),
     val played: List<HomeTrack> = emptyList(),
+    val authConfig: AuthConfig = AuthConfig(),
 )
 
 class HomeViewModel : ViewModel() {
@@ -39,6 +40,7 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             ServerConfig.state.map { it.mode to it.url }.distinctUntilChanged().drop(1).collect { resetForServer() }
         }
+        refreshAuthConfig()
         viewModelScope.launch {
             if (!ServerConfig.current().connected) return@launch
             val cachedRecommendations = withContext(Dispatchers.IO) {
@@ -118,12 +120,23 @@ class HomeViewModel : ViewModel() {
 
     fun refresh() = load { repository.home() }
 
+    fun refreshAuthConfig() {
+        if (!ServerConfig.current().connected) return
+        viewModelScope.launch {
+            val config = withContext(Dispatchers.IO) {
+                runCatching { repository.authConfig() }.getOrNull()
+            } ?: return@launch
+            mutableState.update { it.copy(authConfig = config) }
+        }
+    }
+
     fun signedOut() {
         epoch++
         recommendationEpoch++
         requestInFlight = false
         repository.clearCachedRecommendations()
-        mutableState.value = HomeState(needsSignIn = true)
+        mutableState.value = HomeState(needsSignIn = true, authConfig = mutableState.value.authConfig)
+        refreshAuthConfig()
     }
 
     fun clearError() {
@@ -226,13 +239,9 @@ class HomeViewModel : ViewModel() {
 
     private suspend fun enter(user: MuifyUser, ticket: Int) {
         if (ticket != epoch) return
-        if (!user.isPremium()) {
-            mutableState.value = HomeState(gate = user)
-            return
-        }
         val data = repository.home()
         if (ticket != epoch) return
-        mutableState.value = HomeState(data = data, played = mutableState.value.played)
+        mutableState.value = HomeState(data = data, played = mutableState.value.played, authConfig = mutableState.value.authConfig)
         maybeRequestRecommendations(data)
         refreshPlayed()
     }
@@ -249,24 +258,13 @@ class HomeViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 if (ticket != epoch) return@launch
-                if (e is HomeApiException && e.status == 403) {
-                    val user = runCatching {
-                        withContext(Dispatchers.IO) { repository.subscriptionStatus() }
-                    }.getOrNull()
-                    if (ticket != epoch) return@launch
-                    if (user != null && !user.isPremium()) {
-                        mutableState.value = HomeState(gate = user)
-                        return@launch
-                    }
-                }
                 val signedOut = e is HomeApiException && e.status == 401
                 if (signedOut) recommendationEpoch++
                 mutableState.update { previous ->
-                    val keepGate = previous.gate != null && !signedOut
                     previous.copy(
                         busy = false,
-                        needsSignIn = !keepGate,
-                        gate = if (signedOut) null else previous.gate,
+                        needsSignIn = true,
+                        gate = null,
                         data = if (signedOut) null else previous.data,
                         error = if (e is HomeApiException) e.message else null
                     )
@@ -311,24 +309,16 @@ class HomeViewModel : ViewModel() {
             } catch (e: Exception) {
                 if (ticket != epoch) return@launch
                 val unauthenticated = e is HomeApiException && e.status == 401
-                if (unauthenticated) recommendationEpoch++
-                val denied = e is HomeApiException && e.status == 403
-                if (denied) {
-                    val user = runCatching {
-                        withContext(Dispatchers.IO) { repository.subscriptionStatus() }
-                    }.getOrNull()
-                    if (ticket != epoch) return@launch
-                    if (user != null && !user.isPremium()) {
-                        mutableState.value = HomeState(gate = user)
-                        return@launch
-                    }
+                if (unauthenticated) {
+                    recommendationEpoch++
+                    refreshAuthConfig()
                 }
                 mutableState.update { previous ->
                     previous.copy(
                         loading = false,
                         busy = false,
                         data = if (unauthenticated) null else previous.data,
-                        gate = if (unauthenticated) null else previous.gate,
+                        gate = null,
                         needsSignIn = unauthenticated || previous.needsSignIn,
                         error = when {
                             e !is HomeApiException -> null

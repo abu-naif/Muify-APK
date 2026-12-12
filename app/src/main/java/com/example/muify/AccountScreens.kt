@@ -70,16 +70,12 @@ fun ProfileMenu(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp)
         )
-        if (user?.isPremium() == true) {
-            Spacer(Modifier.height(10.dp))
-            PremiumBadge()
-        }
         Column(Modifier.padding(top = 10.dp).fillMaxWidth()) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
             Spacer(Modifier.height(4.dp))
             if (onJam != null) MenuRow(jamLabel, onJam)
             MenuRow("Profile", onProfile)
-            MenuRow("Account & membership", onAccount)
+            MenuRow("Account", onAccount)
             MenuRow("Settings", onSettings)
             MenuRow("Log out", onLogout, gold)
         }
@@ -126,10 +122,6 @@ fun ProfilePage(
         Text(user?.displayName.orEmpty(), color = paper, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("@${user?.username.orEmpty()}", color = mist, fontSize = 14.sp)
-            if (user?.isPremium() == true) {
-                Spacer(Modifier.width(8.dp))
-                PremiumBadge()
-            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile("${account?.songs ?: 0} Songs", Modifier.weight(1f), MuifyColors.ProfileStatTile)
@@ -177,7 +169,6 @@ fun AccountPage(
             Text("←  Back", color = gold)
         }
         Text("Your account", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-        MembershipCard(user)
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(card).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -186,7 +177,7 @@ fun AccountPage(
             AccountField(name) { if (it.length <= 40) name = it }
             Text("Email (optional)", color = mist, fontSize = 14.sp)
             AccountField(email) { if (it.length <= 254) email = it }
-            Text("Your email helps the administrator identify your account. It is not used for payments.", color = mist, fontSize = 13.sp)
+            Text("Your email helps the administrator identify your account.", color = mist, fontSize = 13.sp)
             message?.let { Text(it, color = gold, fontSize = 14.sp) }
             error?.let { Text(it, color = gold, fontSize = 14.sp) }
             Button(
@@ -230,9 +221,8 @@ fun SettingsPage(
     ) {
         Text("Settings", color = paper, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
         serverSection()
-        MembershipCard(user)
         Text(
-            "Account & membership details  →",
+            "Account details  →",
             color = gold,
             fontSize = 14.sp,
             modifier = Modifier.clickable(onClick = onAccount)

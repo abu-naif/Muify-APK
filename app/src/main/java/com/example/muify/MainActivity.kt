@@ -553,8 +553,9 @@ fun MuifyApp(
                     screen = authScreen,
                     busy = homeState.busy,
                     error = homeState.error,
-                    onShowLogin = { authScreen = "login"; homeModel.clearError() },
-                    onShowSignup = { authScreen = "signup"; homeModel.clearError() },
+                    authConfig = homeState.authConfig,
+                    onShowLogin = { authScreen = "login"; homeModel.clearError(); homeModel.refreshAuthConfig() },
+                    onShowSignup = { authScreen = "signup"; homeModel.clearError(); homeModel.refreshAuthConfig() },
                     onSignIn = homeModel::signIn,
                     onSignUp = homeModel::signUp,
                     modifier = Modifier.fillMaxSize()
@@ -668,23 +669,7 @@ fun MuifyApp(
                     modifier = Modifier.fillMaxSize()
                 )
                 else -> {
-                    val gateUser = homeState.gate
-                    if (gateUser != null) {
-                        SubscriptionGate(
-                            user = gateUser,
-                            busy = homeState.busy,
-                            error = homeState.error,
-                            onRefresh = homeModel::refreshMembership,
-                            onWatch = homeModel::watchMembership,
-                            onRequest = homeModel::requestMembership,
-                            onAccount = {
-                                accountModel.refresh()
-                                openPlace(0, "account")
-                            },
-                            onLogout = { accountModel.logout(leaveAccount) },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else if (selectedTab == 0) {
+                    if (selectedTab == 0) {
                     ConnectedHomeScreen(
                         Modifier.fillMaxSize(), homeModel, playerModel.imageLoader,
                         playerModel::play, listState = homeListState, onSearch = openSearch,
