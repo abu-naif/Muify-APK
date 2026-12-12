@@ -8,6 +8,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.preload.PreloadException
 import androidx.media3.exoplayer.source.preload.PreloadMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import java.io.IOException
@@ -62,8 +63,11 @@ internal class PlaybackRace(context: Context, private val allocator: Allocator) 
                 ready.completeExceptionally(IOException("Unable to preload audio", error))
             }
         }
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
         val source = PreloadMediaSource.Factory(
-            ProgressiveMediaSource.Factory(measured).setContinueLoadingCheckIntervalBytes(32 * 1024),
+            ProgressiveMediaSource.Factory(measured, extractorsFactory).setContinueLoadingCheckIntervalBytes(32 * 1024),
             control, checkNotNull(player.trackSelector), bandwidthMeter,
             Array(player.rendererCount) { player.getRenderer(it).capabilities },
             allocator, player.playbackLooper

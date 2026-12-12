@@ -657,6 +657,7 @@ internal class HybridPlaybackCoordinator(
     }
 
     fun seek(positionMs: Long) {
+        active?.bytes?.limitUpstream(false)
         active?.bytes?.invalidateContinuation()
         trace?.event("SEEK_REQUEST", "targetMs=$positionMs")
     }

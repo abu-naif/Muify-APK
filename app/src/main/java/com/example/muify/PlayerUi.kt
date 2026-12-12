@@ -1,7 +1,13 @@
 package com.example.muify
 
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -299,8 +305,8 @@ fun ExpandedPlayer(
         }
     }
     val peekPx = 0f
-    var headerPx by remember { mutableIntStateOf(with(density) { 114.dp.roundToPx() }) }
-    val bottomGapPx = 0f
+    var headerPx by remember { mutableIntStateOf(with(density) { 156.dp.roundToPx() }) }
+    val bottomGapPx = with(density) { 8.dp.toPx() }
     val maxSheetPx = (viewportHeight - headerPx - bottomGapPx).coerceAtLeast(1f)
     val travelPx = (maxSheetPx - peekPx).coerceAtLeast(1f)
     travelState.floatValue = travelPx
@@ -444,15 +450,24 @@ fun ExpandedPlayer(
     }
         val backdropContext = LocalContext.current
         var dynamicTopColor by remember { mutableStateOf(MuifyColors.ExpandedPlayerTop) }
+        var dynamicAccentColor by remember { mutableStateOf(playerAccent) }
         LaunchedEffect(track.artworkUrl) {
-            val extracted = extractDominantBackdropColor(backdropContext, loader, track.artworkUrl)
-            dynamicTopColor = extracted ?: MuifyColors.ExpandedPlayerTop
+            val extracted = extractArtworkPalette(backdropContext, loader, track.artworkUrl)
+            dynamicTopColor = extracted?.backdrop ?: MuifyColors.ExpandedPlayerTop
+            dynamicAccentColor = extracted?.accent ?: playerAccent
         }
         val animatedTopColor by animateColorAsState(
             targetValue = dynamicTopColor,
             animationSpec = tween(durationMillis = 420),
             label = "playerDynamicTopBg"
         )
+        val animatedAccentColor by animateColorAsState(
+            targetValue = dynamicAccentColor,
+            animationSpec = tween(durationMillis = 420),
+            label = "playerDynamicAccent"
+        )
+        val fadeSeamColor = lerpColor(animatedTopColor, playerBackground, 0.45f)
+        val iconCircleColor = lerpColor(animatedTopColor, Color.Black, 0.18f).copy(alpha = 0.80f)
         val playerBackdrop = rememberLayerBackdrop()
         CompositionLocalProvider(LocalMuifyBackdrop provides playerBackdrop) {
         Box(
@@ -480,18 +495,16 @@ fun ExpandedPlayer(
                 .drawBehind {
                     val p = expandProgress().coerceIn(0f, 1f)
                     val topBg = animatedTopColor
-                    val midTarget = lerpColor(animatedTopColor, playerBackground, 0.62f)
-                    val midBg = lerpColor(animatedTopColor, midTarget, p)
+                    val midBg = lerpColor(animatedTopColor, fadeSeamColor, p)
                     val bottomBg = lerpColor(animatedTopColor, playerBackground, p)
                     drawRect(
                         Brush.verticalGradient(
                             0.00f to topBg,
-                            0.48f to midBg,
+                            0.60f to midBg,
                             1.00f to bottomBg
                         )
                     )
                 }
-                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .onSizeChanged { viewportHeight = it.height }
                 .nestedScroll(swipeToDismiss)
         ) {
@@ -502,12 +515,11 @@ fun ExpandedPlayer(
                 track.id in state.savedIds -> "Saved on this device"
                 else -> "Save on this device"
             }
-            val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-            val artSize = (screenWidth - 36.dp).coerceAtLeast(180.dp)
-            val topPad = 8.dp
-            val headerGap = 20.dp
-            val titleGap = 22.dp
-            val beforeTransport = 18.dp
+            val config = LocalConfiguration.current
+            val screenWidth = config.screenWidthDp.dp
+            val screenHeight = config.screenHeightDp.dp
+            val heroHeight = (screenHeight * 0.65f).coerceIn(400.dp, 620.dp)
+            val beforeTransport = 24.dp
             val sourceLabel = when {
                 state.playlistName != null -> "PLAYING FROM PLAYLIST"
                 track.album.isNotBlank() -> "PLAYING FROM ALBUM"
@@ -515,7 +527,6 @@ fun ExpandedPlayer(
             }
             Column(
                 Modifier.fillMaxSize()
-                    .padding(bottom = 12.dp)
                     .graphicsLayer {
                         val p = expandProgress().coerceIn(0f, 1f)
                         val contentAlpha = ((p - 0.22f) / 0.58f).coerceIn(0f, 1f)
@@ -523,17 +534,119 @@ fun ExpandedPlayer(
                     }
                     .nestedScroll(pageConnection)
                     .verticalScroll(pageScroll)
-                    .padding(horizontal = 18.dp)
+                    .navigationBarsPadding()
             ) {
-                    Spacer(Modifier.height(topPad))
-                    Box(Modifier.fillMaxWidth().height(52.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(heroHeight)
+                ) {
+                    if (BuildConfig.PLAYER_TERMINAL_MODE) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .padding(top = 66.dp, start = 18.dp, end = 18.dp, bottom = 84.dp)
+                        ) {
+                            PlaybackTerminalView(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                            )
+                        }
+                    } else {
+                        val artworkContext = LocalContext.current
+                        val artworkWidthPx = with(LocalDensity.current) { screenWidth.roundToPx().coerceAtLeast(1) }
+                        val artworkHeightPx = with(LocalDensity.current) { heroHeight.roundToPx().coerceAtLeast(1) }
+                        val cover = remember(artworkContext, track.artworkUrl, artworkWidthPx, artworkHeightPx) {
+                            ImageRequest.Builder(artworkContext)
+                                .data(track.artworkUrl)
+                                .size(artworkWidthPx, artworkHeightPx)
+                                .scale(Scale.FILL)
+                                .precision(Precision.INEXACT)
+                                .decoderDispatcher(artworkDecodeDispatcher)
+                                .build()
+                        }
+                        AsyncImage(
+                            cover,
+                            contentDescription = track.title,
+                            imageLoader = loader,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = if (hideCoverArtwork()) 0f else 1f }
+                                .background(Color.Black),
+                            contentScale = ContentScale.Crop
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            AsyncImage(
+                                cover,
+                                contentDescription = null,
+                                imageLoader = loader,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = if (hideCoverArtwork()) 0f else 1f
+                                        compositingStrategy = CompositingStrategy.Offscreen
+                                    }
+                                    .blur(22.dp, BlurredEdgeTreatment.Unbounded)
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0.00f to Color.Transparent,
+                                                0.52f to Color.Transparent,
+                                                0.78f to Color.Black,
+                                                1.00f to Color.Black
+                                            ),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    },
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                    // Top legibility scrim behind status bar & header controls
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.22f)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.55f),
+                                    1.00f to Color.Transparent
+                                )
+                            )
+                    )
+                    // Bottom multi-stop scrim fading seamlessly into player background
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.54f to Color.Transparent,
+                                    0.74f to fadeSeamColor.copy(alpha = 0.52f),
+                                    0.90f to fadeSeamColor.copy(alpha = 0.90f),
+                                    1.00f to fadeSeamColor
+                                )
+                            )
+                    )
+                    // Floating header over artwork
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp)
+                            .height(48.dp)
+                    ) {
                         Box(
                             Modifier
                                 .align(Alignment.CenterStart)
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(MuifyColors.OutlinedHeaderButton)
-                                .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                                .background(iconCircleColor)
                                 .clickable(onClick = dismissSmoothly),
                             contentAlignment = Alignment.Center
                         ) {
@@ -561,10 +674,9 @@ fun ExpandedPlayer(
                         Box(Modifier.align(Alignment.CenterEnd)) {
                             Box(
                                 Modifier
-                                    .size(46.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(MuifyColors.OutlinedHeaderButton)
-                                    .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                                    .background(iconCircleColor)
                                     .clickable { menuOpen = true },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -575,8 +687,11 @@ fun ExpandedPlayer(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                                containerColor = MuifyColors.OverflowMenu) {
+                            DropdownMenu(
+                                expanded = menuOpen,
+                                onDismissRequest = { menuOpen = false },
+                                containerColor = lerpColor(animatedTopColor, playerBackground, 0.35f)
+                            ) {
                                 DropdownMenuItem(
                                     text = { Text(saveLabel, color = playerText) },
                                     onClick = { menuOpen = false; onSave() },
@@ -585,41 +700,17 @@ fun ExpandedPlayer(
                             }
                         }
                     }
-                    Spacer(Modifier.height(headerGap))
-                    if (BuildConfig.PLAYER_TERMINAL_MODE) {
-                        PlaybackTerminalView(
-                            Modifier
-                                .size(artSize)
-                                .align(Alignment.CenterHorizontally)
-                                .clip(RoundedCornerShape(24.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                        )
-                    } else {
-                        val artworkContext = LocalContext.current
-                        val artworkPx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1) }
-                        val cover = remember(artworkContext, track.artworkUrl, artworkPx) {
-                            ImageRequest.Builder(artworkContext)
-                                .data(track.artworkUrl)
-                                .size(artworkPx)
-                                .scale(Scale.FILL)
-                                .precision(Precision.EXACT)
-                                .decoderDispatcher(artworkDecodeDispatcher)
-                                .build()
-                        }
-                        AsyncImage(cover, contentDescription = track.title, imageLoader = loader,
-                            modifier = Modifier.size(artSize)
-                                .align(Alignment.CenterHorizontally)
-                                .graphicsLayer { alpha = if (hideCoverArtwork()) 0f else 1f }
-                                .clip(RoundedCornerShape(24.dp)).background(Color.Black),
-                            contentScale = ContentScale.Crop)
-                    }
-                    Spacer(Modifier.height(titleGap))
+                    // Track info sitting directly inside the blurred/faded lower zone
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 18.dp)
+                            .padding(bottom = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            MarqueeText(track.title, color = playerText, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                            MarqueeText(track.title, color = playerText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
                             MarqueeText(track.artist, color = playerMuted, fontSize = 14.sp)
                         }
@@ -628,21 +719,31 @@ fun ExpandedPlayer(
                             Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(MuifyColors.FavouriteCircle)
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                                .background(iconCircleColor)
                                 .clickable(enabled = !state.favouriteBusy, onClick = onFavourite),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 if (track.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = if (track.favourite) "Remove from favourites" else "Add to favourites",
-                                tint = if (track.favourite) playerAccent else playerText,
+                                tint = if (track.favourite) animatedAccentColor else playerText,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
-                    WaveformSeekBar(trackKey = track.id.ifBlank { track.title }, progress = progress, onSeek = onSeek)
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 12.dp, bottom = 14.dp)
+                ) {
+                    WaveformSeekBar(
+                        trackKey = track.id.ifBlank { track.title },
+                        progress = progress,
+                        onSeek = onSeek,
+                        accentColor = animatedAccentColor
+                    )
                     Row(
                         Modifier.fillMaxWidth().padding(top = beforeTransport),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -652,11 +753,12 @@ fun ExpandedPlayer(
                             Icons.Outlined.Shuffle,
                             if (state.shuffle) "Shuffle on" else "Shuffle off",
                             onShuffle,
-                            active = state.shuffle
+                            active = state.shuffle,
+                            activeTint = animatedAccentColor
                         )
-                        PlayerCircleTransportButton(Icons.Filled.SkipPrevious, "Previous song", onPrevious)
-                        PlayPauseButton(state, 68, onToggle, glow = false)
-                        PlayerCircleTransportButton(Icons.Filled.SkipNext, "Next song", onNext)
+                        PlayerCircleTransportButton(Icons.Filled.SkipPrevious, "Previous song", onPrevious, containerColor = iconCircleColor)
+                        PlayPauseButton(state, 68, onToggle, glow = false, accentColor = animatedAccentColor)
+                        PlayerCircleTransportButton(Icons.Filled.SkipNext, "Next song", onNext, containerColor = iconCircleColor)
                         PlayerIconButton(
                             if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
                             when (state.repeat) {
@@ -665,15 +767,16 @@ fun ExpandedPlayer(
                                 else -> "Repeat off"
                             },
                             onRepeat,
-                            active = state.repeat != Player.REPEAT_MODE_OFF
+                            active = state.repeat != Player.REPEAT_MODE_OFF,
+                            activeTint = animatedAccentColor
                         )
                     }
                     val status = state.error ?: state.message
                     if (status != null) {
                         Spacer(Modifier.height(8.dp))
-                        Text(status, color = playerAccent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(status, color = animatedAccentColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(26.dp))
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -692,6 +795,7 @@ fun ExpandedPlayer(
                                 .background(Color.White.copy(alpha = 0.36f))
                         )
                     }
+                }
             }
             Box(
                 Modifier
@@ -728,8 +832,9 @@ fun ExpandedPlayer(
                     .align(Alignment.TopCenter)
                     .zIndex(if (headerAlpha > 0f) 1f else -1f)
                     .onSizeChanged { measured ->
-                        if (expand <= 0.001f) headerPx = measured.height
+                        if (measured.height > 0 && expand <= 0.001f) headerPx = measured.height
                     }
+                    .statusBarsPadding()
                     .graphicsLayer { alpha = headerAlpha }
             )
         }
@@ -796,6 +901,7 @@ private fun PlayerBottomCard(
                     1.00f to playerBackground
                 )
             )
+            .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         Column(grabModifier.fillMaxWidth()) {
@@ -882,7 +988,8 @@ private fun PlayPauseButton(
     onToggle: () -> Unit,
     glow: Boolean = false,
     flat: Boolean = false,
-    light: Boolean = false
+    light: Boolean = false,
+    accentColor: Color = playerAccent
 ) {
     if (light) {
         Box(
@@ -907,7 +1014,7 @@ private fun PlayPauseButton(
                 scaleX = scale
                 scaleY = scale
             }.clip(CircleShape)
-                .background(playerAccent)
+                .background(accentColor)
                 .clickable(interactionSource = press, indication = null, onClick = onToggle),
             contentAlignment = Alignment.Center
         ) {
@@ -922,7 +1029,7 @@ private fun PlayPauseButton(
     }
     Box(contentAlignment = Alignment.Center) {
         if (glow && !flat) {
-            Box(Modifier.size((size + 16).dp).clip(CircleShape).background(playerAccent.copy(alpha = 0.28f)))
+            Box(Modifier.size((size + 16).dp).clip(CircleShape).background(accentColor.copy(alpha = 0.28f)))
         }
         FilledIconButton(
             onClick = onToggle,
@@ -930,7 +1037,7 @@ private fun PlayPauseButton(
                 if (flat) Modifier else Modifier.border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
             ),
             shape = CircleShape,
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = playerAccent, contentColor = Color.Black)) {
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = accentColor, contentColor = Color.Black)) {
             Icon(if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                 contentDescription = if (state.playing) "Pause" else "Play", modifier = Modifier.size((size * 0.48f).dp))
         }
@@ -938,19 +1045,31 @@ private fun PlayPauseButton(
 }
 
 @Composable
-private fun PlayerIconButton(icon: ImageVector, label: String, onClick: () -> Unit, active: Boolean = false, modifier: Modifier = Modifier) {
+private fun PlayerIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    activeTint: Color = playerAccent,
+    modifier: Modifier = Modifier
+) {
     IconButton(onClick, modifier.size(44.dp)) {
-        Icon(icon, label, tint = if (active) playerAccent else playerText, modifier = Modifier.size(24.dp))
+        Icon(icon, label, tint = if (active) activeTint else playerText, modifier = Modifier.size(24.dp))
     }
 }
 
 @Composable
-private fun PlayerCircleTransportButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun PlayerCircleTransportButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    containerColor: Color = MuifyColors.TransportCircle
+) {
     Box(
         Modifier
             .size(52.dp)
             .clip(CircleShape)
-            .background(MuifyColors.TransportCircle)
+            .background(containerColor)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -962,7 +1081,8 @@ private fun PlayerCircleTransportButton(icon: ImageVector, label: String, onClic
 private fun WaveformSeekBar(
     trackKey: String,
     progress: StateFlow<PlaybackProgress>,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    accentColor: Color = playerAccent
 ) {
     val sample = progress.collectAsStateWithLifecycle()
     val dragFraction = remember { mutableStateOf<Float?>(null) }
@@ -1037,7 +1157,7 @@ private fun WaveformSeekBar(
                     val barFrac = i.toFloat() / (count - 1).coerceAtLeast(1)
                     val half = (bars[i] * maxHalf).coerceAtLeast(stroke * 0.7f)
                     val color = when {
-                        barFrac <= played -> playerAccent
+                        barFrac <= played -> accentColor
                         barFrac <= buffered -> Color.White.copy(alpha = 0.22f)
                         else -> Color.White.copy(alpha = 0.13f)
                     }
@@ -1194,30 +1314,29 @@ internal fun MorphingPlayerArtwork(
 ) {
     if (BuildConfig.PLAYER_TERMINAL_MODE) return
     val density = LocalDensity.current
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val artSize = (screenWidth - 36.dp).coerceAtLeast(180.dp)
-    val artSizePx = with(density) { artSize.toPx().coerceAtLeast(1f) }
+    val config = LocalConfiguration.current
+    val screenWidth = config.screenWidthDp.dp
+    val screenHeight = config.screenHeightDp.dp
+    val heroHeight = (screenHeight * 0.65f).coerceIn(400.dp, 620.dp)
+    val targetWidthPx = with(density) { screenWidth.toPx().coerceAtLeast(1f) }
+    val targetHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
     val miniSizePx = with(density) { 42.dp.toPx() }
     val startXPx = with(density) { 12.dp.toPx() }
-    val endXPx = with(density) { 18.dp.toPx() }
     val miniOffsetYPx = with(density) { 7.dp.toPx() }
-    val endYPx = with(density) {
-        WindowInsets.safeDrawing.getTop(density).toFloat() + (8.dp + 52.dp + 20.dp).toPx()
-    }
     val context = LocalContext.current
-    val targetPx = artSizePx.roundToInt().coerceAtLeast(1)
-    val request = remember(context, track.artworkUrl, targetPx) {
+    val request = remember(context, track.artworkUrl, targetWidthPx.roundToInt(), targetHeightPx.roundToInt()) {
         ImageRequest.Builder(context)
             .data(track.artworkUrl)
-            .size(targetPx)
+            .size(targetWidthPx.roundToInt().coerceAtLeast(1), targetHeightPx.roundToInt().coerceAtLeast(1))
             .scale(Scale.FILL)
-            .precision(Precision.EXACT)
+            .precision(Precision.INEXACT)
             .decoderDispatcher(artworkDecodeDispatcher)
             .build()
     }
     Box(
         Modifier
-            .size(artSize)
+            .width(screenWidth)
+            .height(heroHeight)
             .graphicsLayer {
                 val p = progress().coerceIn(0f, 1f)
                 val active = p > 0.001f && p < 0.999f
@@ -1226,15 +1345,15 @@ internal fun MorphingPlayerArtwork(
                     translationY = 10000f
                 } else {
                     alpha = 1f
-                    val startScale = (miniSizePx / artSizePx).coerceIn(0.05f, 1f)
-                    val s = startScale + (1f - startScale) * p
+                    val startScaleX = (miniSizePx / targetWidthPx).coerceIn(0.05f, 1f)
+                    val startScaleY = (miniSizePx / targetHeightPx).coerceIn(0.05f, 1f)
                     val startY = collapsedTopPx() + miniOffsetYPx
                     transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = s
-                    scaleY = s
-                    translationX = startXPx + (endXPx - startXPx) * p
-                    translationY = startY + (endYPx - startY) * p
-                    shape = RoundedCornerShape(lerpDp(4.dp, 24.dp, p))
+                    scaleX = startScaleX + (1f - startScaleX) * p
+                    scaleY = startScaleY + (1f - startScaleY) * p
+                    translationX = startXPx * (1f - p)
+                    translationY = startY * (1f - p)
+                    shape = RoundedCornerShape(lerpDp(4.dp, 0.dp, p))
                     clip = true
                 }
             }
@@ -1250,15 +1369,23 @@ internal fun MorphingPlayerArtwork(
     }
 }
 
-private val artworkTintCache = ConcurrentHashMap<String, Color>()
+private data class ArtworkPalette(val backdrop: Color, val accent: Color)
+
+private val artworkPaletteCache = ConcurrentHashMap<String, ArtworkPalette>()
 
 private suspend fun extractDominantBackdropColor(
     context: android.content.Context,
     loader: ImageLoader,
     artworkUrl: String?
-): Color? {
+): Color? = extractArtworkPalette(context, loader, artworkUrl)?.backdrop
+
+private suspend fun extractArtworkPalette(
+    context: android.content.Context,
+    loader: ImageLoader,
+    artworkUrl: String?
+): ArtworkPalette? {
     val url = artworkUrl?.takeIf { it.isNotBlank() } ?: return null
-    artworkTintCache[url]?.let { return it }
+    artworkPaletteCache[url]?.let { return it }
     return withContext(Dispatchers.IO) {
         runCatching {
             val request = ImageRequest.Builder(context)
@@ -1316,11 +1443,13 @@ private suspend fun extractDominantBackdropColor(
                     bestBucket = i
                 }
             }
-            val resultColor = if (bestBucket >= 0 && weightSums[bestBucket] > 0f) {
-                val avgSat = (satSums[bestBucket] / weightSums[bestBucket]).coerceIn(0.28f, 0.72f)
-                val avgVal = (valSums[bestBucket] / weightSums[bestBucket]).coerceIn(0.22f, 0.34f)
-                val outHsv = floatArrayOf(bestBucket * 10f + 5f, avgSat, avgVal)
-                Color(android.graphics.Color.HSVToColor(outHsv))
+            val palette = if (bestBucket >= 0 && weightSums[bestBucket] > 0f) {
+                val hue = bestBucket * 10f + 5f
+                val rawSat = satSums[bestBucket] / weightSums[bestBucket]
+                val rawVal = valSums[bestBucket] / weightSums[bestBucket]
+                val backdrop = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, rawSat.coerceIn(0.28f, 0.72f), rawVal.coerceIn(0.22f, 0.34f))))
+                val accent = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, rawSat.coerceIn(0.45f, 0.85f), 0.94f)))
+                ArtworkPalette(backdrop, accent)
             } else if (fallbackCount > 0) {
                 android.graphics.Color.RGBToHSV(
                     (fallbackR / fallbackCount).toInt(),
@@ -1328,17 +1457,17 @@ private suspend fun extractDominantBackdropColor(
                     (fallbackB / fallbackCount).toInt(),
                     hsv
                 )
-                hsv[1] = hsv[1].coerceAtMost(0.22f)
-                hsv[2] = hsv[2].coerceIn(0.18f, 0.28f)
-                Color(android.graphics.Color.HSVToColor(hsv))
+                val backdrop = Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1].coerceAtMost(0.22f), hsv[2].coerceIn(0.18f, 0.28f))))
+                val accent = Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1].coerceAtMost(0.14f), 0.92f)))
+                ArtworkPalette(backdrop, accent)
             } else {
                 null
             }
-            if (resultColor != null) {
-                if (artworkTintCache.size > 120) artworkTintCache.clear()
-                artworkTintCache[url] = resultColor
+            if (palette != null) {
+                if (artworkPaletteCache.size > 120) artworkPaletteCache.clear()
+                artworkPaletteCache[url] = palette
             }
-            resultColor
+            palette
         }.getOrNull()
     }
 }

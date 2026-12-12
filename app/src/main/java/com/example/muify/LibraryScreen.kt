@@ -100,7 +100,7 @@ fun LibraryScreen(
     }
     val showMenu = state.openedTitle == null && category == "menu"
     Column(modifier.padding(horizontal = 16.dp).padding(bottom = LocalShellClearance.current)) {
-        Header(profileInitial, onSearch, onProfile, premium, onHome, showSearchIcon = false, linkLabel = "Search", onLink = onSearch)
+        Header(profileInitial, onSearch, onProfile, premium, onHome)
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),

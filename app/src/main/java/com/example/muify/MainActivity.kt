@@ -36,7 +36,9 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.Job
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -103,31 +105,32 @@ internal fun Modifier.muifyGlass(
 }
 
 internal fun Modifier.muifyTopWashBackground(
-    showGlow: () -> Boolean,
+    glowAlpha: () -> Float,
     scrollOffsetPx: () -> Float
 ): Modifier = this.drawBehind {
     val h = size.height
     drawRect(BackgroundBottom)
-    if (!showGlow()) return@drawBehind
+    val a = glowAlpha().coerceIn(0f, 1f)
+    if (a <= 0.001f) return@drawBehind
     val shift = scrollOffsetPx().coerceAtLeast(0f)
-    val glowReach = h * 0.74f
+    val glowReach = h * 0.72f
     if (shift >= glowReach) return@drawBehind
     translate(top = -shift) {
         drawRect(
             brush = Brush.verticalGradient(
-                0.00f to MuifyColors.TopWashTop.copy(alpha = 0.88f),
-                0.22f to MuifyColors.TopWashMid.copy(alpha = 0.64f),
-                0.48f to MuifyColors.TopWashLow.copy(alpha = 0.36f),
-                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.12f),
+                0.00f to MuifyColors.TopColor.copy(alpha = 0.86f * a),
+                0.24f to MuifyColors.TopWashTop.copy(alpha = 0.72f * a),
+                0.50f to MuifyColors.TopWashMid.copy(alpha = 0.44f * a),
+                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.18f * a),
                 1.00f to Color.Transparent
             ),
             size = size.copy(height = glowReach)
         )
         drawRect(
             brush = Brush.radialGradient(
-                0.00f to MuifyColors.Accent.copy(alpha = 0.16f),
-                0.42f to MuifyColors.TopWashTop.copy(alpha = 0.14f),
-                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.05f),
+                0.00f to MuifyColors.Accent.copy(alpha = 0.16f * a),
+                0.42f to MuifyColors.TopColor.copy(alpha = 0.18f * a),
+                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.06f * a),
                 1.00f to Color.Transparent,
                 center = Offset(size.width * 0.18f, 0f),
                 radius = size.width * 1.15f
@@ -149,7 +152,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(0xFF171A1C.toInt())
+            navigationBarStyle = SystemBarStyle.dark(0xFF0B0810.toInt())
         )
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -443,23 +446,34 @@ fun MuifyApp(homeData: HomeData = sampleHomeData) {
     val onHomeRoot = !homeState.needsSignIn && homeState.gate == null && accountPage == null && selectedTab == 0
     val onSearchRoot = !homeState.needsSignIn && homeState.gate == null && accountPage == null && selectedTab == 1
     val showTopWash = onHomeRoot || onSearchRoot
+    val topWashAlpha by animateFloatAsState(
+        targetValue = if (showTopWash) 1f else 0f,
+        animationSpec = tween(durationMillis = 360),
+        label = "topWashAlpha"
+    )
+    var lastWashScrollPx by remember { mutableFloatStateOf(0f) }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { rootHeightPx = it.height }
             .muifyTopWashBackground(
-                showGlow = { showTopWash },
+                glowAlpha = { topWashAlpha },
                 scrollOffsetPx = {
                     val activeList = when {
                         onHomeRoot -> homeListState
                         onSearchRoot -> searchListState
                         else -> null
                     }
-                    if (activeList == null) 0f
-                    else if (activeList.firstVisibleItemIndex == 0) {
-                        activeList.firstVisibleItemScrollOffset.toFloat()
+                    if (activeList != null) {
+                        val offset = if (activeList.firstVisibleItemIndex == 0) {
+                            activeList.firstVisibleItemScrollOffset.toFloat()
+                        } else {
+                            Float.MAX_VALUE
+                        }
+                        lastWashScrollPx = offset
+                        offset
                     } else {
-                        Float.MAX_VALUE
+                        lastWashScrollPx
                     }
                 }
             )
