@@ -57,8 +57,6 @@ fun ProfileSidebarDrawer(
     Column(
         modifier
             .fillMaxHeight()
-            .fillMaxWidth(0.82f)
-            .widthIn(max = 320.dp)
             .background(MuifyColors.BottomNav)
             .statusBarsPadding()
             .navigationBarsPadding()

@@ -1,5 +1,8 @@
 package com.example.muify
 
+import android.content.Context
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +47,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import com.example.muify.ui.theme.MuifyColors
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 
 private val paper = MuifyColors.Foreground
 private val mist = MuifyColors.Muted
@@ -241,6 +249,17 @@ fun LibraryScreen(
             }
         }
 
+        val artworkContext = LocalContext.current
+        val density = LocalDensity.current
+        val trackThumbPx = remember(density) { with(density) { 48.dp.roundToPx() } }
+        val rowThumbPx = remember(density) { with(density) { 56.dp.roundToPx() } }
+        val rowIndication = LocalIndication.current
+        val currentOnPlay by rememberUpdatedState(onPlay)
+        val currentOnPlayFromPlaylist by rememberUpdatedState(onPlayFromPlaylist)
+        val currentOnLibraryChanged by rememberUpdatedState(onLibraryChanged)
+        val currentOpenedTracks by rememberUpdatedState(state.openedTracks.orEmpty())
+        val currentOpenedTitle by rememberUpdatedState(state.openedTitle)
+
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -248,10 +267,10 @@ fun LibraryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (state.needsSignIn) {
-                item(key = "sign-in") { Text("Sign in to see your library.", color = pink) }
+                item(key = "sign-in", contentType = "message") { Text("Sign in to see your library.", color = pink) }
             }
             state.error?.let { message ->
-                item(key = "error") {
+                item(key = "error", contentType = "message") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(message, color = pink)
                         TextButton(onClick = model::refresh) { Text("Retry", color = pink) }
@@ -260,68 +279,78 @@ fun LibraryScreen(
             }
             if (state.openedTitle != null) {
                 if (state.openedLoading && state.openedTracks.isNullOrEmpty()) {
-                    item(key = "opened-placeholder") { LibraryPlaceholder() }
+                    item(key = "opened-placeholder", contentType = "placeholder") { LibraryPlaceholder() }
                 }
                 val opened = state.openedTracks.orEmpty()
                 if (!state.openedLoading && opened.isEmpty()) {
-                    item(key = "opened-empty") { Text("No songs in this list yet.", color = mist) }
+                    item(key = "opened-empty", contentType = "message") { Text("No songs in this list yet.", color = mist) }
                 }
-                itemsIndexed(opened, key = { _, track -> "opened:${track.id}" }) { index, track ->
-                    LibraryTrackRow(track, loader, onPlay = {
-                        state.openedTitle?.let { onPlayFromPlaylist(opened, index, it) } ?: onPlay(opened, index)
-                    }) {
-                        model.toggleFavourite(track.id, onLibraryChanged)
+                itemsIndexed(
+                    opened,
+                    key = { index, track -> "opened:${track.id.ifBlank { track.videoId ?: index.toString() }}:$index" },
+                    contentType = { _, _ -> "track" }
+                ) { index, track ->
+                    val playTrack = remember(index) {
+                        {
+                            val list = currentOpenedTracks
+                            currentOpenedTitle?.let { currentOnPlayFromPlaylist(list, index, it) }
+                                ?: currentOnPlay(list, index)
+                        }
                     }
+                    val favTrack = remember(track.id) {
+                        { model.toggleFavourite(track.id, currentOnLibraryChanged) }
+                    }
+                    LibraryTrackRow(track, loader, artworkContext, trackThumbPx, rowIndication, playTrack, favTrack)
                 }
             } else if (state.loading && state.tracks.isEmpty() && state.playlists.isEmpty()) {
-                item(key = "placeholder") { LibraryPlaceholder() }
+                item(key = "placeholder", contentType = "placeholder") { LibraryPlaceholder() }
             } else if (!state.needsSignIn && activeFilter == null) {
-                item(key = "liked-playlist") {
+                item(key = "liked-playlist", contentType = "liked") {
                     SpotifyLikedRow(count = state.favourites.size) {
                         model.openCollection("Liked Songs", state.favourites)
                     }
                 }
-                items(state.playlists, key = { "all-playlist:${it.id}" }) { playlist ->
-                    PlaylistRow(playlist, loader) { model.openPlaylist(playlist) }
+                items(state.playlists, key = { "all-playlist:${it.id}" }, contentType = { "playlist" }) { playlist ->
+                    PlaylistRow(playlist, loader, artworkContext, rowThumbPx, rowIndication) { model.openPlaylist(playlist) }
                 }
-                items(albums, key = { "all-album:${it.first}" }) { (name, tracks) ->
-                    SpotifyAlbumRow(name, tracks, loader) {
+                items(albums, key = { "all-album:${it.first}" }, contentType = { "album" }) { (name, tracks) ->
+                    SpotifyAlbumRow(name, tracks, loader, artworkContext, rowThumbPx, rowIndication) {
                         if (onOpenAlbum != null) onOpenAlbum(name, tracks)
                         else model.openCollection(name, tracks)
                     }
                 }
-                items(artists, key = { "all-artist:${it.first}" }) { (name, tracks) ->
-                    SpotifyArtistRow(name, tracks, loader) {
+                items(artists, key = { "all-artist:${it.first}" }, contentType = { "artist" }) { (name, tracks) ->
+                    SpotifyArtistRow(name, tracks, loader, artworkContext, rowThumbPx, rowIndication) {
                         model.openCollection(name, tracks)
                     }
                 }
             } else if (!state.needsSignIn && activeFilter == "Playlists") {
-                item(key = "liked-playlist-only") {
+                item(key = "liked-playlist-only", contentType = "liked") {
                     SpotifyLikedRow(count = state.favourites.size) {
                         model.openCollection("Liked Songs", state.favourites)
                     }
                 }
                 if (state.playlists.isEmpty()) {
-                    item(key = "empty-playlists-page") { Text("No playlists yet. Tap + to create one.", color = mist) }
+                    item(key = "empty-playlists-page", contentType = "message") { Text("No playlists yet. Tap + to create one.", color = mist) }
                 }
-                items(state.playlists, key = { "playlist-page:${it.id}" }) { playlist ->
-                    PlaylistRow(playlist, loader) { model.openPlaylist(playlist) }
+                items(state.playlists, key = { "playlist-page:${it.id}" }, contentType = { "playlist" }) { playlist ->
+                    PlaylistRow(playlist, loader, artworkContext, rowThumbPx, rowIndication) { model.openPlaylist(playlist) }
                 }
             } else if (!state.needsSignIn && activeFilter == "Artists") {
-                if (artists.isEmpty()) item(key = "empty-artists") { Text("No artists yet.", color = mist) }
-                items(artists, key = { "artist:${it.first}" }) { (name, tracks) ->
-                    SpotifyArtistRow(name, tracks, loader) {
+                if (artists.isEmpty()) item(key = "empty-artists", contentType = "message") { Text("No artists yet.", color = mist) }
+                items(artists, key = { "artist:${it.first}" }, contentType = { "artist" }) { (name, tracks) ->
+                    SpotifyArtistRow(name, tracks, loader, artworkContext, rowThumbPx, rowIndication) {
                         model.openCollection(name, tracks)
                     }
                 }
             } else if (!state.needsSignIn) {
                 if (albums.isEmpty()) {
-                    item(key = "empty-albums") {
+                    item(key = "empty-albums", contentType = "message") {
                         Text("Album names appear when songs include album metadata.", color = mist)
                     }
                 }
-                items(albums, key = { "album:${it.first}" }) { (name, tracks) ->
-                    SpotifyAlbumRow(name, tracks, loader) {
+                items(albums, key = { "album:${it.first}" }, contentType = { "album" }) { (name, tracks) ->
+                    SpotifyAlbumRow(name, tracks, loader, artworkContext, rowThumbPx, rowIndication) {
                         if (onOpenAlbum != null) onOpenAlbum(name, tracks)
                         else model.openCollection(name, tracks)
                     }
@@ -358,19 +387,28 @@ private fun SpotifyLikedRow(count: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SpotifyAlbumRow(name: String, tracks: List<HomeTrack>, loader: ImageLoader, onClick: () -> Unit) {
-    val coverUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+private fun SpotifyAlbumRow(
+    name: String,
+    tracks: List<HomeTrack>,
+    loader: ImageLoader,
+    context: Context,
+    thumbPx: Int,
+    indication: Indication,
+    onClick: () -> Unit
+) {
+    val coverUrl = remember(tracks) { tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) } }
+    val artwork = remember(context, coverUrl, thumbPx) { libraryArtworkRequest(context, coverUrl, thumbPx) }
     val artist = tracks.firstOrNull()?.artist.orEmpty()
     val subtitle = if (artist.isNotBlank()) "Album · $artist" else "Album · ${tracks.size} songs"
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = null, indication = indication, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
-            model = coverUrl,
+            model = artwork,
             contentDescription = name,
             imageLoader = loader,
             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(raised),
@@ -385,12 +423,21 @@ private fun SpotifyAlbumRow(name: String, tracks: List<HomeTrack>, loader: Image
 }
 
 @Composable
-private fun SpotifyArtistRow(name: String, tracks: List<HomeTrack>, loader: ImageLoader, onClick: () -> Unit) {
-    val coverUrl = tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) }
+private fun SpotifyArtistRow(
+    name: String,
+    tracks: List<HomeTrack>,
+    loader: ImageLoader,
+    context: Context,
+    thumbPx: Int,
+    indication: Indication,
+    onClick: () -> Unit
+) {
+    val coverUrl = remember(tracks) { tracks.firstNotNullOfOrNull { it.artworkUrl?.takeIf(String::isNotBlank) } }
+    val artwork = remember(context, coverUrl, thumbPx) { libraryArtworkRequest(context, coverUrl, thumbPx) }
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = null, indication = indication, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -400,7 +447,7 @@ private fun SpotifyArtistRow(name: String, tracks: List<HomeTrack>, loader: Imag
         ) {
             if (!coverUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = coverUrl,
+                    model = artwork,
                     contentDescription = name,
                     imageLoader = loader,
                     modifier = Modifier.fillMaxSize(),
@@ -513,13 +560,24 @@ private fun LibraryMenuRow(
 }
 
 @Composable
-private fun PlaylistRow(playlist: LibraryPlaylist, loader: ImageLoader, onClick: () -> Unit) {
+private fun PlaylistRow(
+    playlist: LibraryPlaylist,
+    loader: ImageLoader,
+    context: Context,
+    thumbPx: Int,
+    indication: Indication,
+    onClick: () -> Unit
+) {
+    val artwork = remember(context, playlist.artworkUrl, thumbPx) {
+        libraryArtworkRequest(context, playlist.artworkUrl, thumbPx)
+    }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clickable(interactionSource = null, indication = indication, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
-            model = playlist.artworkUrl,
+            model = artwork,
             contentDescription = null,
             imageLoader = loader,
             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(raised),
@@ -538,15 +596,25 @@ private fun PlaylistRow(playlist: LibraryPlaylist, loader: ImageLoader, onClick:
 private fun LibraryTrackRow(
     track: HomeTrack,
     loader: ImageLoader,
+    context: Context,
+    thumbPx: Int,
+    indication: Indication,
     onPlay: () -> Unit,
     onFavourite: () -> Unit
 ) {
+    val artwork = remember(context, track.artworkUrl, thumbPx) {
+        libraryArtworkRequest(context, track.artworkUrl, thumbPx)
+    }
+    val subtitle = remember(track.artist, track.duration) {
+        listOf(track.artist, trackLength(track.duration)).filter { it.isNotBlank() }.joinToString(" · ")
+    }
     Row(
-        Modifier.fillMaxWidth().height(60.dp).clickable(onClick = onPlay),
+        Modifier.fillMaxWidth().height(60.dp)
+            .clickable(interactionSource = null, indication = indication, onClick = onPlay),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
-            model = track.artworkUrl,
+            model = artwork,
             contentDescription = null,
             imageLoader = loader,
             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(raised),
@@ -555,19 +623,26 @@ private fun LibraryTrackRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(track.title, color = paper, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOf(track.artist, trackLength(track.duration)).filter { it.isNotBlank() }.joinToString(" · "),
-                color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
+            Text(subtitle, color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
             if (track.favourite) "♥" else "♡",
             color = if (track.favourite) pink else mist,
             fontSize = 18.sp,
-            modifier = Modifier.padding(8.dp).clickable(onClick = onFavourite)
+            modifier = Modifier.padding(8.dp).clickable(interactionSource = null, indication = null, onClick = onFavourite)
         )
     }
 }
+
+private fun libraryArtworkRequest(context: Context, url: String?, sizePx: Int): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(url)
+        .size(sizePx)
+        .scale(Scale.FILL)
+        .precision(Precision.INEXACT)
+        .decoderDispatcher(artworkDecodeDispatcher)
+        .crossfade(false)
+        .build()
 
 @Composable
 private fun LibraryPlaceholder() {

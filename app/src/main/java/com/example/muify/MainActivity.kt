@@ -19,6 +19,9 @@ import androidx.compose.foundation.Image
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -218,6 +221,7 @@ fun MuifyApp(
     val homeModel: HomeViewModel = viewModel()
     val playerModel: PlaybackViewModel = viewModel()
     val libraryModel: LibraryViewModel = viewModel()
+    val libraryState by libraryModel.state.collectAsStateWithLifecycle()
     val jamState by playerModel.jam.collectAsStateWithLifecycle()
     // Do not create SearchViewModel or index the library on a Home-only launch.
     LaunchedEffect(homeModel, playerModel) {
@@ -251,6 +255,8 @@ fun MuifyApp(
     var setupStep by rememberSaveable { mutableStateOf("choice") }
     var showServerEditor by rememberSaveable { mutableStateOf(false) }
     var loginNext by remember { mutableStateOf(false) }
+    var savedInOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingAddToNewPlaylistTrack by remember { mutableStateOf<HomeTrack?>(null) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     val playerProgressState = remember { mutableFloatStateOf(if (playerExpanded) 1f else 0f) }
     var playerAnimJob by remember { mutableStateOf<Job?>(null) }
@@ -309,6 +315,10 @@ fun MuifyApp(
         accountPage = page
     }
     fun goBack() {
+        if (savedInOpen) {
+            savedInOpen = false
+            return
+        }
         if (showServerEditor) {
             showServerEditor = false
             return
@@ -358,7 +368,7 @@ fun MuifyApp(
             val onAuthForm = homeState.needsSignIn && authScreen != "welcome"
             val inApp = !homeState.needsSignIn && homeState.gate == null && (selectedTab != 0 || backStack.isNotEmpty())
             val inSetup = showServerEditor || (server.mode == ServerMode.UNSET && setupStep != "choice")
-            val canGoBack = inSetup || menuOpen || playerExpanded || accountState.confirmLogout || accountPage != null || onAuthForm || inApp
+            val canGoBack = savedInOpen || inSetup || menuOpen || playerExpanded || accountState.confirmLogout || accountPage != null || onAuthForm || inApp
             if (!canGoBack) false else {
                 goBack()
                 true
@@ -499,11 +509,56 @@ fun MuifyApp(
         animationSpec = tween(durationMillis = 360),
         label = "topWashAlpha"
     )
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val drawerWidthDp = (screenWidthDp * 0.82f).coerceAtMost(320.dp)
+    val drawerWidthPx = with(density) { drawerWidthDp.toPx() }
+    val drawerAnim = remember { Animatable(if (menuOpen) 1f else 0f) }
+    LaunchedEffect(menuOpen) {
+        drawerAnim.animateTo(
+            targetValue = if (menuOpen) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 480f
+            )
+        )
+    }
+    val drawerVisible by remember { derivedStateOf { drawerAnim.value > 0.001f } }
+    val drawerDragState = rememberDraggableState { dx ->
+        if (drawerWidthPx > 0f) {
+            val next = (drawerAnim.value + dx / drawerWidthPx).coerceIn(0f, 1f)
+            appScope.launch { drawerAnim.snapTo(next) }
+        }
+    }
+    fun settleDrawerClose(velocityPxPerSec: Float) {
+        val shouldClose = velocityPxPerSec < -450f || drawerAnim.value < 0.72f
+        val target = if (shouldClose) 0f else 1f
+        if (shouldClose) menuOpen = false
+        val initialVelocity = if (drawerWidthPx > 0f) {
+            (velocityPxPerSec / drawerWidthPx).coerceIn(-12f, 12f)
+        } else 0f
+        appScope.launch {
+            drawerAnim.animateTo(
+                targetValue = target,
+                initialVelocity = initialVelocity,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 480f
+                )
+            )
+        }
+    }
     var lastWashScrollPx by remember { mutableFloatStateOf(0f) }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(MuifyColors.Background)
             .onSizeChanged { rootHeightPx = it.height }
+    ) {
+    // Connected paper-push main shell: GPU-only translationX (zero per-frame recomposition)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { translationX = drawerAnim.value * drawerWidthPx }
             .muifyTopWashBackground(
                 glowAlpha = { topWashAlpha },
                 scrollOffsetPx = {
@@ -807,35 +862,6 @@ fun MuifyApp(
         }
 
         }
-        AnimatedVisibility(
-            visible = menuOpen,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(180))
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(interactionSource = menuDismiss, indication = null) { menuOpen = false }
-            )
-        }
-        AnimatedVisibility(
-            visible = menuOpen,
-            enter = slideInHorizontally(animationSpec = tween(260)) { -it },
-            exit = slideOutHorizontally(animationSpec = tween(220)) { -it },
-            modifier = Modifier.align(Alignment.CenterStart)
-        ) {
-            ProfileSidebarDrawer(
-                account = accountState.account,
-                onProfile = { openPlace(selectedTab, "profile") },
-                onHistory = { openPlace(selectedTab, "history") },
-                onAccount = { openPlace(selectedTab, "account") },
-                onSettings = { openPlace(selectedTab, "settings") },
-                onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
-                onJam = { menuOpen = false; jamSheetOpen = true },
-                jamLabel = jamState.room?.let { "Jam · ${it.code} (${it.participantCount})" } ?: "Jam session"
-            )
-        }
     }
         val overlayTrack = playback.track
         val effectiveNavPx = if (showTabsRoot) navBarHeightPx else 0
@@ -900,6 +926,15 @@ fun MuifyApp(
         }
         val currentCollapsedTopPx by rememberUpdatedState(overlayCollapsedTopPx)
 
+        val openSavedIn = {
+            if (!server.connected || homeState.needsSignIn) {
+                playerModel.favourite(homeModel::refresh)
+            } else {
+                libraryModel.loadPlaylistMemberships()
+                savedInOpen = true
+            }
+        }
+
         if (showPlayerRoot && overlayTrack != null) {
             ExpandedPlayer(
                 playback, playerModel.progress, playerModel.imageLoader,
@@ -907,7 +942,7 @@ fun MuifyApp(
                 onToggle = playerModel::toggle, onSeek = playerModel::seek,
                 onPrevious = playerModel::previous, onNext = playerModel::next,
                 onShuffle = playerModel::shuffle, onRepeat = playerModel::repeat,
-                onFavourite = { playerModel.favourite(homeModel::refresh) },
+                onFavourite = openSavedIn,
                 onSave = playerModel::saveOnDevice, onQueueItem = playerModel::jumpTo,
                 expandProgress = readProgress,
                 collapsedTopPx = { currentCollapsedTopPx },
@@ -993,7 +1028,7 @@ fun MuifyApp(
                     onOpen = { animatePlayerTo(true) },
                     onToggle = playerModel::toggle,
                     onSeek = playerModel::seek,
-                    onFavourite = { playerModel.favourite(homeModel::refresh) },
+                    onFavourite = openSavedIn,
                     hideArtwork = readMorphing,
                     hideProgressBar = { playerProgressState.floatValue > 0.001f },
                     transparentBackground = { playerProgressState.floatValue > 0.001f },
@@ -1038,6 +1073,71 @@ fun MuifyApp(
                 )
             }
         }
+        // Dim scrim over the pushed-aside main shell while ProfileSidebarDrawer is open
+        if (drawerVisible) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawRect(Color.Black.copy(alpha = drawerAnim.value * 0.55f))
+                    }
+                    .draggable(
+                        orientation = Orientation.Horizontal,
+                        state = drawerDragState,
+                        onDragStopped = { velocity -> settleDrawerClose(velocity) }
+                    )
+                    .clickable(interactionSource = menuDismiss, indication = null) { menuOpen = false }
+            )
+        }
+    } // End connected paper-push main shell
+
+        // Pre-composed full-height ProfileSidebarDrawer (kept off-screen when closed for zero frame-1 mount jump)
+        if (showShellRoot) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(drawerWidthDp)
+                    .then(
+                        if (drawerVisible) {
+                            Modifier.draggable(
+                                orientation = Orientation.Horizontal,
+                                state = drawerDragState,
+                                onDragStopped = { velocity -> settleDrawerClose(velocity) }
+                            )
+                        } else Modifier
+                    )
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = drawerAnim.value
+                            translationX = if (p <= 0.001f) -drawerWidthPx - 100f else (p - 1f) * drawerWidthPx
+                            alpha = if (p <= 0.001f) 0f else 1f
+                        }
+                ) {
+                    ProfileSidebarDrawer(
+                        account = accountState.account,
+                        onProfile = { openPlace(selectedTab, "profile") },
+                        onHistory = { openPlace(selectedTab, "history") },
+                        onAccount = { openPlace(selectedTab, "account") },
+                        onSettings = { openPlace(selectedTab, "settings") },
+                        onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
+                        onJam = { menuOpen = false; jamSheetOpen = true },
+                        jamLabel = jamState.room?.let { "Jam · ${it.code} (${it.participantCount})" } ?: "Jam session",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(1.dp)
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                }
+            }
+        }
 
         // Spotify-style Jam bottom sheet with smooth vertical popup animation
         AnimatedVisibility(
@@ -1079,6 +1179,30 @@ fun MuifyApp(
                     focusSearch = true
                     openPlace(1, null)
                 }
+            )
+        }
+
+        // Spotify-style two-state swipeable "Saved in" sheet (half-expanded -> swipe up to full)
+        val savedInTrack = playback.track
+        if (savedInOpen && savedInTrack != null) {
+            SavedInSheet(
+                track = savedInTrack,
+                liked = savedInTrack.favourite,
+                likedBusy = playback.favouriteBusy,
+                playlists = libraryState.playlists,
+                playlistTrackKeys = libraryState.playlistTrackKeys,
+                playlistBusyIds = libraryState.playlistBusyIds,
+                loader = playerModel.imageLoader,
+                onToggleLiked = { playerModel.favourite(homeModel::refresh) },
+                onTogglePlaylist = { playlist, add ->
+                    libraryModel.setTrackInPlaylist(playlist.id, savedInTrack, add)
+                },
+                onNewPlaylist = {
+                    pendingAddToNewPlaylistTrack = savedInTrack
+                    createPlaylistError = null
+                    showCreatePlaylist = true
+                },
+                onDismiss = { savedInOpen = false }
             )
         }
 
@@ -1160,7 +1284,10 @@ fun MuifyApp(
                             .height(48.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.08f))
-                            .clickable(enabled = !createPlaylistBusy) { showCreatePlaylist = false },
+                            .clickable(enabled = !createPlaylistBusy) {
+                                pendingAddToNewPlaylistTrack = null
+                                showCreatePlaylist = false
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text("Cancel", color = Foreground, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -1180,11 +1307,17 @@ fun MuifyApp(
                             createPlaylistError = null
                             libraryModel.createPlaylist(createPlaylistName) { result ->
                                 createPlaylistBusy = false
-                                result.onSuccess {
+                                result.onSuccess { created ->
                                     createPlaylistName = ""
                                     showCreatePlaylist = false
-                                    openPlace(2, null)
-                                    libraryCategory = "Playlists"
+                                    val toAdd = pendingAddToNewPlaylistTrack
+                                    pendingAddToNewPlaylistTrack = null
+                                    if (toAdd != null) {
+                                        libraryModel.setTrackInPlaylist(created.id, toAdd, add = true)
+                                    } else {
+                                        openPlace(2, null)
+                                        libraryCategory = "Playlists"
+                                    }
                                 }.onFailure { err ->
                                     createPlaylistError = err.message ?: "Could not create playlist."
                                 }

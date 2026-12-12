@@ -326,6 +326,16 @@ class HomeRepository(context: Context? = null) {
         parsePlaylist(payload)
     }
 
+    suspend fun addTrackToPlaylist(playlistId: String, trackId: String) = withContext(Dispatchers.Default) {
+        request("/api/playlists/${encoded(playlistId)}/tracks", buildJsonObject {
+            put("trackId", trackId)
+        })
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) = withContext(Dispatchers.Default) {
+        request("/api/playlists/${encoded(playlistId)}/tracks/${encoded(trackId)}", method = "DELETE")
+    }
+
     private fun writeCachedLibrary(payload: String) {
         val file = libraryCacheFile ?: return
         synchronized(cacheLock) {
