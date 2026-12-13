@@ -77,7 +77,7 @@ Uses Material 3 default system sans-serif typography.
     - **Library**: `40.dp` circular `Icons.Outlined.Search` icon beside the profile avatar (`showSearchIcon = true`, matching header style).
     - **Downloads & Settings**: `"Search"` text link (`12.sp`, `#CECECE`).
   - **Profile avatar**: `30.dp` circle, fill `MuifyColors.Accent` (`#FF2E93`) if `premium` else `MuifyColors.Placeholder`, centered initial (`13.sp` Bold `#000000` when premium, else `#FFFFFF`).
-- `ProfileSidebarDrawer` (`AccountScreens.kt`) opens when the profile avatar is tapped. Its dark surface extends behind the status bar, with inset content containing the profile card, **Recents**, **Jam session**, **Account**, **Settings and privacy**, and **Log out**. The main shell slides right together with the drawer; a dimmed strip can be tapped to close it. Swipe left on the open drawer or strip to close it; swiping does not open it. The drawer is pre-composed off-screen and animated through a graphics layer to reduce opening hitches.
+- `ProfileSidebarDrawer` (`AccountScreens.kt`) opens when the profile avatar is tapped. Its ash surface (`#1F1F1F`) extends behind the status bar. The profile card uses `#2A2A2A`, followed by **Recents**, **Account**, **Settings and privacy**, **Theme**, and **Log out**. The main shell slides right together with the drawer; a dimmed strip can be tapped to close it. Swipe left on the open drawer or strip to close it; swiping does not open it. The drawer is pre-composed off-screen and animated through a graphics layer to reduce opening hitches.
 
 ---
 
@@ -157,7 +157,7 @@ Two modes via `atTop = focused || query.isNotBlank() || category != "All"`:
 Uses the shared moving canvas and displays backend library data.
 - The **Your Library** header contains the profile avatar, Search, and a `+` action to create a playlist.
 - **Playlists**, **Albums**, and **Artists** filter chips narrow the list; an active filter or opened collection has a close control.
-- The default list includes **Liked Songs**, playlists, albums, and artists. Liked Songs uses a plum-to-pink gradient heart tile; playlist rows show artwork or a placeholder and song count.
+- The default list includes **Liked Songs**, playlists, albums, and artists. Liked Songs uses a plum-to-pink gradient heart tile; playlist rows show the first song’s artwork and the song count. Empty playlists and first songs without artwork use a placeholder.
 - Library and playlist lists use keyed lazy items and size-limited artwork requests on the artwork decode dispatcher to reduce scrolling work.
 
 ---
@@ -216,7 +216,9 @@ Uses the shared moving canvas and displays backend library data.
 - **Welcome (`WelcomeScreen`)**: `#000000` base with radial `WelcomeRadialStart` (`#47122D`) glow, `52.dp` `#FF2E93` `"Get Started"` pill (black text), `52.dp` `muifyGlass` `"Log In"` pill.
 - **Login / Signup (`AuthCard`)**: Centered `#120E18` card (`32.dp` corner), `48.dp` `#FF2E93` submit pill (black text).
 - **ProfilePage**: `72.dp` `#FF2E93` avatar, display name and `@username`, three `#1B1524` `StatTile`s, `ActionRow`s (`Settings`, `Listening history`, `Log out`).
-- **AccountPage / SettingsPage / HistoryPage**: `#120E18` cards, `#FF2E93` Save pills (black text), `48.dp` history artwork rows.
+- **Your account** uses a flat ash surface with underlined fields for profile details and password changes.
+- **Listening history** shares the flat song row used in Liked Songs. Each row shows the artwork, track details, and time listened.
+- **SettingsPage** displays account settings and the app version.
 
 ---
 

@@ -593,14 +593,15 @@ private fun PlaylistRow(
 }
 
 @Composable
-private fun LibraryTrackRow(
+internal fun LibraryTrackRow(
     track: HomeTrack,
     loader: ImageLoader,
     context: Context,
     thumbPx: Int,
     indication: Indication,
     onPlay: () -> Unit,
-    onFavourite: () -> Unit
+    onFavourite: (() -> Unit)? = null,
+    trailingText: String? = null
 ) {
     val artwork = remember(context, track.artworkUrl, thumbPx) {
         libraryArtworkRequest(context, track.artworkUrl, thumbPx)
@@ -625,12 +626,16 @@ private fun LibraryTrackRow(
             Text(track.title, color = paper, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(
-            if (track.favourite) "♥" else "♡",
-            color = if (track.favourite) pink else mist,
-            fontSize = 18.sp,
-            modifier = Modifier.padding(8.dp).clickable(interactionSource = null, indication = null, onClick = onFavourite)
-        )
+        if (onFavourite != null) {
+            Text(
+                if (track.favourite) "♥" else "♡",
+                color = if (track.favourite) pink else mist,
+                fontSize = 18.sp,
+                modifier = Modifier.padding(8.dp).clickable(interactionSource = null, indication = null, onClick = onFavourite)
+            )
+        } else if (trailingText != null) {
+            Text(trailingText, color = mist, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+        }
     }
 }
 

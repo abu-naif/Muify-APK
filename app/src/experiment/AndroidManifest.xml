@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="Muify Phone Only"
+    <application android:label="Reso Phone Only"
         tools:replace="android:label" />
 </manifest>

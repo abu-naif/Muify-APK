@@ -616,10 +616,16 @@ fun MuifyApp(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { translationX = drawerAnim.value * drawerWidthPx }
-            .ambientCanvasBackground(
-                moving = showShellRoot && canvasMoving,
-                theme = canvasTheme,
-                scrollPhase = { canvasScrollPhase.floatValue }
+            .then(
+                if (showShellRoot && accountPage == "account") {
+                    Modifier.background(MuifyColors.AccountCanvas)
+                } else {
+                    Modifier.ambientCanvasBackground(
+                        moving = showShellRoot && canvasMoving,
+                        theme = canvasTheme,
+                        scrollPhase = { canvasScrollPhase.floatValue }
+                    )
+                }
             )
     ) {
     Box(

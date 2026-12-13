@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -25,8 +28,10 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import java.io.ByteArrayOutputStream
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +50,6 @@ import java.util.Date
 
 import com.example.muify.ui.theme.CanvasTheme
 import com.example.muify.ui.theme.MuifyColors
-private val ink = MuifyColors.Background
 private val card = MuifyColors.Surface
 private val paper = MuifyColors.Foreground
 private val mist = MuifyColors.Muted
@@ -72,18 +76,17 @@ fun ProfileSidebarDrawer(
     Column(
         modifier
             .fillMaxHeight()
-            .background(MuifyColors.BottomNav)
+            .background(MuifyColors.AccountCanvas)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 18.dp)
     ) {
-        // Spotify-style profile header card (Image 4)
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(card)
+                .background(MuifyColors.DrawerProfileSurface)
                 .clickable(onClick = onProfile)
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -389,13 +392,11 @@ fun AccountPage(
     ) {
         Text("Your account", color = paper, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(card).padding(18.dp),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Display name", color = mist, fontSize = 14.sp)
-            AccountField(name) { if (it.length <= 40) name = it }
-            Text("Email (optional)", color = mist, fontSize = 14.sp)
-            AccountField(email) { if (it.length <= 254) email = it }
+            AccountField(name, "Display name") { if (it.length <= 40) name = it }
+            AccountField(email, "Email (optional)") { if (it.length <= 254) email = it }
             Text("Your email helps the administrator identify your account.", color = mist, fontSize = 13.sp)
             message?.let { Text(it, color = gold, fontSize = 14.sp) }
             error?.let { Text(it, color = gold, fontSize = 14.sp) }
@@ -408,18 +409,15 @@ fun AccountPage(
             ) { Text(if (saving) "Saving…" else "Save account", fontWeight = FontWeight.SemiBold) }
         }
 
-        // Change password section
+        HorizontalDivider(color = paper.copy(alpha = 0.10f))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(card).padding(18.dp),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Change password", color = paper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text("Current password", color = mist, fontSize = 13.sp)
-            PasswordField(currentPassword) { currentPassword = it; pwError = null }
-            Text("New password", color = mist, fontSize = 13.sp)
-            PasswordField(newPassword) { newPassword = it; pwError = null }
-            Text("Confirm new password", color = mist, fontSize = 13.sp)
-            PasswordField(confirmPassword) { confirmPassword = it; pwError = null }
+            AccountField(currentPassword, "Current password", password = true) { currentPassword = it; pwError = null }
+            AccountField(newPassword, "New password", password = true) { newPassword = it; pwError = null }
+            AccountField(confirmPassword, "Confirm new password", password = true) { confirmPassword = it; pwError = null }
             pwError?.let { Text(it, color = gold, fontSize = 13.sp) }
             Button(
                 onClick = {
@@ -443,27 +441,6 @@ fun AccountPage(
             ) { Text(if (saving) "Updating…" else "Update password", fontWeight = FontWeight.SemiBold) }
         }
     }
-}
-
-@Composable
-private fun PasswordField(value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = paper,
-            unfocusedTextColor = paper,
-            focusedContainerColor = ink,
-            unfocusedContainerColor = ink,
-            focusedBorderColor = accent,
-            unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-            cursorColor = accent
-        )
-    )
 }
 
 @Composable
@@ -524,37 +501,46 @@ fun HistoryPage(
     modifier: Modifier = Modifier,
     loader: ImageLoader? = null
 ) {
-    Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = LocalShellClearance.current),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val context = LocalContext.current
+    val historyLoader = loader ?: coil.Coil.imageLoader(context)
+    val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx().coerceAtLeast(1) }
+    val indication = LocalIndication.current
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 16.dp + LocalShellClearance.current
+        )
     ) {
-        Text("Listening history", color = paper, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        error?.let { Text(it, color = gold) }
-        if (loading && history.isEmpty()) {
-            Text("Loading your plays…", color = mist)
+        item(key = "history-header", contentType = "header") {
+            Text(
+                "Listening history", color = paper, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
         }
-        if (!loading && history.isEmpty() && error == null) {
-            Text("Plays you start from now on are listed here.", color = mist)
+        error?.let { message ->
+            item(key = "history-error", contentType = "message") { Text(message, color = gold) }
         }
-        history.forEach { event ->
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).clickable { onPlay(event.track) }.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AsyncImage(
-                    model = event.track.artworkUrl,
-                    contentDescription = event.track.title,
-                    imageLoader = loader ?: coil.Coil.imageLoader(androidx.compose.ui.platform.LocalContext.current),
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(MuifyColors.Placeholder),
-                    contentScale = ContentScale.Crop
+        if (history.isEmpty() && (loading || error == null)) {
+            item(key = "history-status", contentType = "message") {
+                Text(
+                    if (loading) "Loading your plays…" else "Plays you start from now on are listed here.",
+                    color = mist
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(event.track.title, color = paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(event.track.artist, color = mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(formatListen(event.listenedSeconds), color = mist, fontSize = 13.sp)
             }
+        }
+        items(history, key = { "history-event:${it.id}" }, contentType = { "track" }) { event ->
+            LibraryTrackRow(
+                track = event.track,
+                loader = historyLoader,
+                context = context,
+                thumbPx = thumbPx,
+                indication = indication,
+                onPlay = { onPlay(event.track) },
+                trailingText = formatListen(event.listenedSeconds)
+            )
         }
     }
 }
@@ -623,20 +609,28 @@ private fun ActionRow(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AccountField(value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
+private fun AccountField(
+    value: String,
+    label: String,
+    password: Boolean = false,
+    onChange: (String) -> Unit
+) {
+    TextField(
         value = value,
         onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth(),
+        colors = TextFieldDefaults.colors(
             focusedTextColor = paper,
             unfocusedTextColor = paper,
-            focusedContainerColor = ink,
-            unfocusedContainerColor = ink,
-            focusedBorderColor = Color.White.copy(alpha = 0.12f),
-            unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
+            focusedLabelColor = paper,
+            unfocusedLabelColor = mist,
+            focusedIndicatorColor = accent,
+            unfocusedIndicatorColor = paper.copy(alpha = 0.20f),
             cursorColor = accent
         )
     )

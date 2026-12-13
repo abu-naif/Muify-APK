@@ -4,7 +4,13 @@ import android.content.Context
 import android.app.ActivityManager
 import java.io.File
 import coil.disk.DiskCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import coil.ImageLoader
@@ -302,7 +308,7 @@ class HomeRepository(context: Context? = null) {
         val favourites = request("/api/favourites")
         val snapshot = buildJsonObject {
             put("tracks", JsonArray(trackElements))
-            put("playlists", playlists.getValue("playlists"))
+            put("playlists", playlistsWithFirstTrackArtwork(playlists.getValue("playlists").jsonArray))
             put("favourites", favourites.getValue("tracks"))
             put("stored", stored)
             put("limit", limit)
@@ -329,8 +335,32 @@ class HomeRepository(context: Context? = null) {
         }
     }
 
+    private suspend fun playlistTrackRows(id: String): JsonArray =
+        request("/api/playlists/" + encoded(id)).getValue("tracks").jsonArray
+
+    private suspend fun playlistsWithFirstTrackArtwork(playlists: JsonArray): JsonArray = coroutineScope {
+        val requests = Semaphore(4)
+        JsonArray(playlists.map { element ->
+            async {
+                val playlist = element.jsonObject
+                val count = (playlist["count"] as? JsonPrimitive)?.intOrNull
+                val firstArtwork = try {
+                    if (count == 0) null else requests.withPermit {
+                        playlistTrackRows(playlist.getValue("id").jsonPrimitive.content)
+                            .firstOrNull()?.jsonObject?.text("artworkUrl")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return@async playlist
+                }
+                JsonObject(playlist + ("artworkUrl" to (firstArtwork?.let(::JsonPrimitive) ?: JsonNull)))
+            }
+        }.awaitAll())
+    }
+
     suspend fun playlistTracks(id: String): List<HomeTrack> = withContext(Dispatchers.Default) {
-        request("/api/playlists/" + encoded(id)).getValue("tracks").jsonArray.map { parseTrack(it.jsonObject) }
+        playlistTrackRows(id).map { parseTrack(it.jsonObject) }
     }
 
     suspend fun createPlaylist(name: String, description: String = ""): LibraryPlaylist = withContext(Dispatchers.Default) {

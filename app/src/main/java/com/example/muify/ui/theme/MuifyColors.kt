@@ -13,6 +13,8 @@ object MuifyColors {
     val CanvasAshMid = Color(0xFF242426)
     val CanvasAshBottom = Color(0xFF1C1C1E)
     val CanvasSoftPlum = Color(0xFF683C55)
+    val AccountCanvas = Color(0xFF1F1F1F)
+    val DrawerProfileSurface = Color(0xFF2A2A2A)
     val BottomNavBar = Color(0xFF0B0810)
     val MiniPlayerSurface = Color(0xFF140F1A)
     val CardSurface = Color(0xFF120E18)

@@ -32,6 +32,7 @@ class LibraryViewModel : ViewModel() {
     val state = mutableState.asStateFlow()
     private var generation = 0
     private var playlistGeneration = 0
+    private var playlistRevision = 0
 
     init {
         viewModelScope.launch {
@@ -49,6 +50,7 @@ class LibraryViewModel : ViewModel() {
 
     fun refresh() {
         val token = ++generation
+        val revision = playlistRevision
         mutableState.update { current ->
             current.copy(loading = current.tracks.isEmpty() && current.playlists.isEmpty(), error = null)
         }
@@ -56,6 +58,10 @@ class LibraryViewModel : ViewModel() {
             try {
                 val library = withContext(Dispatchers.IO) { repository.library() }
                 if (token != generation) return@launch
+                if (revision != playlistRevision) {
+                    refresh()
+                    return@launch
+                }
                 mutableState.update { current ->
                     current.withLibrary(library).copy(loading = false, needsSignIn = false, error = null)
                 }
@@ -185,6 +191,7 @@ class LibraryViewModel : ViewModel() {
             return
         }
         val trackKeys = listOfNotNull(track.id.takeIf(String::isNotBlank), video.takeIf { it.length == 11 }).toSet()
+        val previousPlaylist = mutableState.value.playlists.firstOrNull { it.id == playlistId }
         val prevKeys = mutableState.value.playlistTrackKeys[playlistId].orEmpty()
         val optimisticKeys = if (add) prevKeys + trackKeys else prevKeys - trackKeys
         val delta = if (add) 1 else -1
@@ -216,11 +223,31 @@ class LibraryViewModel : ViewModel() {
                     if (add) repository.addTrackToPlaylist(playlistId, libraryId)
                     else repository.removeTrackFromPlaylist(playlistId, libraryId)
                 }
+                val updatedTracks = try {
+                    repository.playlistTracks(playlistId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                playlistRevision++
                 val finalKeys = if (add) optimisticKeys + libraryId else optimisticKeys - libraryId
                 mutableState.update { state ->
                     state.copy(
                         playlistBusyIds = state.playlistBusyIds - playlistId,
-                        playlistTrackKeys = state.playlistTrackKeys + (playlistId to finalKeys)
+                        playlistTrackKeys = state.playlistTrackKeys + (playlistId to finalKeys),
+                        playlists = state.playlists.map { playlist ->
+                            when {
+                                playlist.id != playlistId -> playlist
+                                updatedTracks != null -> playlist.copy(
+                                    count = updatedTracks.size,
+                                    artworkUrl = updatedTracks.firstOrNull()?.artworkUrl
+                                )
+                                add && previousPlaylist?.count == 0 -> playlist.copy(artworkUrl = track.artworkUrl)
+                                playlist.count == 0 -> playlist.copy(artworkUrl = null)
+                                else -> playlist
+                            }
+                        }
                     )
                 }
                 onResult(Result.success(Unit))
