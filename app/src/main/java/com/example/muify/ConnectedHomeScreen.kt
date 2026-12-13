@@ -49,12 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import kotlinx.coroutines.withContext
 import com.example.muify.ui.theme.MuifyColors
 import java.util.concurrent.ConcurrentHashMap
@@ -609,31 +607,7 @@ fun AlbumDetailPage(
     val listState = rememberLazyListState()
     LazyColumn(
         state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .drawBehind {
-                drawRect(MuifyColors.Background)
-                val shift = if (listState.firstVisibleItemIndex == 0) {
-                    listState.firstVisibleItemScrollOffset.toFloat() * 1.35f
-                } else {
-                    Float.MAX_VALUE
-                }
-                val glowHeight = size.height * 0.52f
-                if (shift < glowHeight) {
-                    translate(top = -shift) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.00f to MuifyColors.TopWashTop.copy(alpha = 0.88f),
-                                0.24f to MuifyColors.TopWashMid.copy(alpha = 0.62f),
-                                0.56f to MuifyColors.TopWashLow.copy(alpha = 0.30f),
-                                0.82f to MuifyColors.TopWashLow.copy(alpha = 0.10f),
-                                1.00f to Color.Transparent
-                            ),
-                            size = size.copy(height = glowHeight)
-                        )
-                    }
-                }
-            },
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp + LocalShellClearance.current)
     ) {
         item(key = "album-hero") {

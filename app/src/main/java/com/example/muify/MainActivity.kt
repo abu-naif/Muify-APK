@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onSizeChanged
@@ -45,6 +46,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animate
@@ -60,6 +65,10 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.verticalDrag
 import kotlin.math.abs
+import kotlin.math.sin
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -90,12 +99,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.muify.ui.theme.CanvasTheme
 import com.example.muify.ui.theme.MuifyColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import okhttp3.HttpUrl
 private val Background = MuifyColors.Background
-private val BackgroundBottom = MuifyColors.Background
 private val Surface = MuifyColors.Surface
 private val Accent = MuifyColors.Accent
 private val Foreground = MuifyColors.Foreground
@@ -117,39 +126,68 @@ internal fun Modifier.muifyGlass(
     return this.clip(shape).background(fill).border(1.dp, FlatBorder, shape)
 }
 
-internal fun Modifier.muifyTopWashBackground(
-    glowAlpha: () -> Float,
-    scrollOffsetPx: () -> Float
-): Modifier = this.drawBehind {
-    val h = size.height
-    drawRect(BackgroundBottom)
-    val a = glowAlpha().coerceIn(0f, 1f)
-    if (a <= 0.001f) return@drawBehind
-    val shift = scrollOffsetPx().coerceAtLeast(0f)
-    val glowReach = h * 0.72f
-    if (shift >= glowReach) return@drawBehind
-    translate(top = -shift) {
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to MuifyColors.TopColor.copy(alpha = 0.86f * a),
-                0.24f to MuifyColors.TopWashTop.copy(alpha = 0.72f * a),
-                0.50f to MuifyColors.TopWashMid.copy(alpha = 0.44f * a),
-                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.18f * a),
-                1.00f to Color.Transparent
-            ),
-            size = size.copy(height = glowReach)
+private val FullCanvasTurn = (2.0 * Math.PI).toFloat()
+
+@Composable
+private fun Modifier.ambientCanvasBackground(
+    moving: Boolean,
+    theme: CanvasTheme,
+    scrollPhase: () -> Float
+): Modifier {
+    val drift = if (moving) {
+        val transition = rememberInfiniteTransition(label = "Ambient canvas")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = FullCanvasTurn,
+            animationSpec = infiniteRepeatable(tween(durationMillis = 7600, easing = LinearEasing)),
+            label = "Ambient canvas drift"
         )
-        drawRect(
-            brush = Brush.radialGradient(
-                0.00f to MuifyColors.Accent.copy(alpha = 0.16f * a),
-                0.42f to MuifyColors.TopColor.copy(alpha = 0.18f * a),
-                0.76f to MuifyColors.TopWashLow.copy(alpha = 0.06f * a),
-                1.00f to Color.Transparent,
-                center = Offset(size.width * 0.18f, 0f),
-                radius = size.width * 1.15f
-            ),
-            size = size.copy(height = glowReach)
+    } else {
+        null
+    }
+
+    return drawWithCache {
+        val isAsh = theme == CanvasTheme.ASH_PLUM
+        val ash = if (isAsh) {
+            Brush.verticalGradient(
+                0f to MuifyColors.CanvasAshTop,
+                0.5f to MuifyColors.CanvasAshMid,
+                1f to MuifyColors.CanvasAshBottom,
+                endY = size.height.coerceAtLeast(1f)
+            )
+        } else null
+        val purpleTint = if (isAsh) null else Brush.verticalGradient(
+            0f to MuifyColors.TopColor.copy(alpha = 0.30f),
+            0.55f to MuifyColors.TopColor.copy(alpha = 0f),
+            endY = size.height.coerceAtLeast(1f)
         )
+        val glow = if (isAsh) MuifyColors.CanvasSoftPlum else MuifyColors.TopColor
+        val plum = Brush.radialGradient(
+            0f to glow.copy(alpha = if (isAsh) 0.70f else 1f),
+            0.38f to glow.copy(alpha = 0.44f),
+            0.72f to glow.copy(alpha = 0.13f),
+            1f to glow.copy(alpha = 0f),
+            center = Offset(size.width * 0.50f, size.height * 0.26f),
+            radius = maxOf(size.height * 0.67f, size.width * 0.80f, 1f)
+        )
+        onDrawBehind {
+            val idlePhase = drift?.value ?: 0f
+            val scroll = if (moving) sin(scrollPhase()) else 0f
+            if (ash == null) {
+                drawRect(MuifyColors.BaseCanvas)
+                purpleTint?.let { drawRect(it) }
+            } else {
+                val shift = (sin(idlePhase) * 0.15f + scroll * 0.10f) * size.height
+                translate(top = shift) {
+                    drawRect(ash, topLeft = Offset(0f, -shift), size = size)
+                }
+            }
+            val glowX = if (moving) sin(idlePhase + FullCanvasTurn / 4f) * size.width * 0.36f else 0f
+            val glowY = (sin(idlePhase) * 0.22f - scroll * 0.14f) * size.height
+            translate(left = glowX, top = glowY) {
+                drawRect(plum, topLeft = Offset(-glowX, -glowY), size = size)
+            }
+        }
     }
 }
 
@@ -248,6 +286,17 @@ fun MuifyApp(
     var libraryCategory by rememberSaveable { mutableStateOf("menu") }
     var libraryFromShortcut by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val applicationContext = LocalContext.current.applicationContext
+    val appearancePreferences = remember(applicationContext) {
+        applicationContext.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
+    }
+    var canvasTheme by remember(appearancePreferences) {
+        mutableStateOf(CanvasTheme.fromPreference(appearancePreferences.getString("canvas_theme", null)))
+    }
+    var canvasMoving by remember(appearancePreferences) {
+        mutableStateOf(appearancePreferences.getBoolean("canvas_moving", true))
+    }
+    var themeDialogOpen by rememberSaveable { mutableStateOf(false) }
     var accountPage by rememberSaveable { mutableStateOf<String?>(null) }
     var authScreen by rememberSaveable { mutableStateOf("welcome") }
     val server by ServerConfig.state.collectAsStateWithLifecycle()
@@ -501,14 +550,6 @@ fun MuifyApp(
     val hasActiveTrack = playback.track != null
     val dockHeight = (if (showPlayerRoot && hasActiveTrack) miniPlayerHeightPx else 0) +
         (if (showTabsRoot) navBarHeightPx else 0)
-    val onHomeRoot = !homeState.needsSignIn && homeState.gate == null && accountPage == null && selectedTab == 0
-    val onSearchRoot = !homeState.needsSignIn && homeState.gate == null && accountPage == null && selectedTab == 1
-    val showTopWash = onHomeRoot || onSearchRoot
-    val topWashAlpha by animateFloatAsState(
-        targetValue = if (showTopWash) 1f else 0f,
-        animationSpec = tween(durationMillis = 360),
-        label = "topWashAlpha"
-    )
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
     val drawerWidthDp = (screenWidthDp * 0.82f).coerceAtMost(320.dp)
     val drawerWidthPx = with(density) { drawerWidthDp.toPx() }
@@ -547,11 +588,27 @@ fun MuifyApp(
             )
         }
     }
-    var lastWashScrollPx by remember { mutableFloatStateOf(0f) }
+    val canvasScrollPhase = remember { mutableFloatStateOf(0f) }
+    val canvasScrollScale = with(LocalDensity.current) { 340.dp.toPx() }
+    val canvasScrollConnection = remember(canvasScrollScale) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (consumed.y != 0f) {
+                    canvasScrollPhase.floatValue =
+                        (canvasScrollPhase.floatValue - consumed.y / canvasScrollScale) % FullCanvasTurn
+                }
+                return Offset.Zero
+            }
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MuifyColors.Background)
+            .background(if (canvasTheme == CanvasTheme.ASH_PLUM) MuifyColors.CanvasAshTop else MuifyColors.BaseCanvas)
             .onSizeChanged { rootHeightPx = it.height }
     ) {
     // Connected paper-push main shell: GPU-only translationX (zero per-frame recomposition)
@@ -559,31 +616,16 @@ fun MuifyApp(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { translationX = drawerAnim.value * drawerWidthPx }
-            .muifyTopWashBackground(
-                glowAlpha = { topWashAlpha },
-                scrollOffsetPx = {
-                    val activeList = when {
-                        onHomeRoot -> homeListState
-                        onSearchRoot -> searchListState
-                        else -> null
-                    }
-                    if (activeList != null) {
-                        val offset = if (activeList.firstVisibleItemIndex == 0) {
-                            activeList.firstVisibleItemScrollOffset.toFloat()
-                        } else {
-                            Float.MAX_VALUE
-                        }
-                        lastWashScrollPx = offset
-                        offset
-                    } else {
-                        lastWashScrollPx
-                    }
-                }
+            .ambientCanvasBackground(
+                moving = showShellRoot && canvasMoving,
+                theme = canvasTheme,
+                scrollPhase = { canvasScrollPhase.floatValue }
             )
     ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (canvasMoving) Modifier.nestedScroll(canvasScrollConnection) else Modifier)
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
@@ -1131,7 +1173,8 @@ fun MuifyApp(
                         onSettings = { openPlace(selectedTab, "settings") },
                         onLogout = { menuOpen = false; accountModel.logout(leaveAccount) },
                         modifier = Modifier.fillMaxSize(),
-                        loader = playerModel.imageLoader
+                        loader = playerModel.imageLoader,
+                        onTheme = { themeDialogOpen = true }
                     )
                     Box(
                         Modifier
@@ -1142,6 +1185,24 @@ fun MuifyApp(
                     )
                 }
             }
+        }
+
+        if (showShellRoot && themeDialogOpen) {
+            ThemeDialog(
+                selected = canvasTheme,
+                moving = canvasMoving,
+                onMovingChange = { enabled ->
+                    canvasMoving = enabled
+                    appearancePreferences.edit().putBoolean("canvas_moving", enabled).apply()
+                },
+                onDismiss = { themeDialogOpen = false },
+                onSelect = { theme ->
+                    canvasTheme = theme
+                    appearancePreferences.edit().putString("canvas_theme", theme.preferenceValue).apply()
+                    themeDialogOpen = false
+                    menuOpen = false
+                }
+            )
         }
 
         // Spotify-style Jam bottom sheet with smooth vertical popup animation

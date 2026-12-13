@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,11 +19,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import java.io.ByteArrayOutputStream
 import androidx.compose.runtime.*
@@ -38,6 +43,7 @@ import coil.compose.AsyncImage
 import java.text.DateFormat
 import java.util.Date
 
+import com.example.muify.ui.theme.CanvasTheme
 import com.example.muify.ui.theme.MuifyColors
 private val ink = MuifyColors.Background
 private val card = MuifyColors.Surface
@@ -56,7 +62,8 @@ fun ProfileSidebarDrawer(
     onSettings: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
-    loader: ImageLoader? = null
+    loader: ImageLoader? = null,
+    onTheme: (() -> Unit)? = null
 ) {
     val user = account?.user
     val initial = user?.displayName?.trim()?.take(1)?.uppercase().orEmpty().ifEmpty { "R" }
@@ -116,11 +123,77 @@ fun ProfileSidebarDrawer(
         DrawerRow(Icons.Outlined.History, "Recents", onHistory)
         DrawerRow(Icons.Outlined.Person, "Account", onAccount)
         DrawerRow(Icons.Outlined.Settings, "Settings and privacy", onSettings)
+        if (onTheme != null) DrawerRow(Icons.Outlined.Palette, "Theme", onTheme)
         Spacer(Modifier.height(12.dp))
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         Spacer(Modifier.height(8.dp))
         DrawerRow(Icons.AutoMirrored.Outlined.Logout, "Log out", onLogout, gold)
     }
+}
+
+@Composable
+internal fun ThemeDialog(
+    selected: CanvasTheme,
+    moving: Boolean,
+    onMovingChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onSelect: (CanvasTheme) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = card,
+        title = { Text("Theme", color = paper) },
+        text = {
+            Column {
+                Column(Modifier.selectableGroup()) {
+                    CanvasTheme.entries.forEach { theme ->
+                        val isSelected = theme == selected
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(theme) }
+                                )
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = null,
+                                colors = RadioButtonDefaults.colors(selectedColor = accent, unselectedColor = mist)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(theme.label, color = paper, fontSize = 16.sp)
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = paper.copy(alpha = 0.12f))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .toggleable(value = moving, role = Role.Switch, onValueChange = onMovingChange)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Moving", color = paper, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = moving,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(checkedTrackColor = accent)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", color = paper) }
+        }
+    )
 }
 
 @Composable

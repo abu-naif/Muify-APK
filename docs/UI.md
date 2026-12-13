@@ -10,7 +10,7 @@ All screens consume centralized color tokens from [`MuifyColors`](../app/src/mai
 - **Splash (`res/values/splash.xml`)**: `Theme.Muify.Starting` (`androidx.core:core-splashscreen:1.0.1`), `#000000` background, `#000000` status bar, `#0B0810` nav bar, `@drawable/muify_mark` animated icon, transitions to `Theme.Muify`.
 - **Edge-to-edge (`MainActivity.kt`)**: Calls `enableEdgeToEdge` with `SystemBarStyle.dark(Color.TRANSPARENT)` for the status bar and `SystemBarStyle.dark(0xFF0B0810)` for the navigation bar.
 - **Single inset + docked bottom shell model**:
-  - Root `MuifyApp` draws `muifyTopWashBackground(...)` behind the entire viewport, then applies `statusBarsPadding()` and horizontal `WindowInsets.safeDrawing` to the content layer.
+  - Root `MuifyApp` draws `ambientCanvasBackground(...)` behind the entire viewport, then applies `statusBarsPadding()` and horizontal `WindowInsets.safeDrawing` to the content layer.
   - `MiniPlayer` is an inset floating card above the bottom navigation; `BottomNavigation` is aligned to `BottomCenter`. Their combined measured height is published through `LocalShellClearance`, and scrollable screens pad their bottom by `LocalShellClearance.current`.
   - `ExpandedPlayer` and `MorphingPlayerArtwork` are **pre-composed in the root overlay** (not a separate `Dialog`) and positioned off-screen (`translationY = 10000f, alpha = 0f`) when collapsed so they intercept zero touches and open with zero frame-1 mount hitch. `ExpandedPlayer` extends edge-to-edge behind the status bar and applies `statusBarsPadding()` to its floating header and `navigationBarsPadding()` to its bottom controls / Up Next sheet.
 
@@ -20,15 +20,15 @@ All screens consume centralized color tokens from [`MuifyColors`](../app/src/mai
 
 | Role | Token | Hex / Value | Where it is used |
 |------|-------|-------------|------------------|
-| Base app / player canvas | `BaseCanvas` / `Background` | `#000000` | Root canvas, Library, Jamming, Downloads, `Theme.Muify` |
+| Base canvas | `BaseCanvas` / `Background` | `#000000` | Main shell and `Theme.Muify` |
 | Bottom navigation bar | `BottomNavBar` / `BottomNav` | `#0B0810` | `BottomNavigation`, system `navigationBarColor` |
 | Mini player default surface | `MiniPlayerSurface` / `FlatHeavyFill` | `#140F1A` | `MiniPlayer` fallback before artwork color extraction |
 | Surface / card | `CardSurface` / `Surface` | `#120E18` | Home category chips, `HomePanel`, Library card rows, Auth card, Account/Settings/History cards, overflow menus |
 | Raised placeholder / art fallback | `PlaceholderSurface` / `Placeholder` | `#1B1524` | Artwork fallbacks, search skeletons, Library icon badges, Profile stat tiles |
 | Hero card fallback | `HeroCardSurface` / `HeroCard` | `#1E1122` | `RecommendedCard` (`FOR YOU` hero banner fallback) |
 | Up Next default surface | `UpNextSurface` | `#06040A` | `PlayerBottomCard` fallback before artwork color extraction |
-| Top ambient wash peak | `TopColor` | `#47122D` | Top-left radial glow peak, Welcome radial glow |
-| Top wash vertical stops | `TopWashGradientStops` | `#3A0E26` → `#210819` → `#0D040D` → `Transparent` | Scroll-linked ambient wash on Home, Search, and Album Detail |
+| Top ambient wash peak | `TopColor` | `#47122D` | Moving app glow, Welcome radial glow, and accent tiles |
+| Top wash vertical stops | `TopWashGradientStops` | `#3A0E26` → `#210819` → `#0D040D` → `Transparent` | Dark plum gradient tokens |
 | Primary accent | `Accent` | `#FF2E93` | Active nav tab, `FOR YOU` label, Play CTA pills, liked heart, active chips, category chip icons, Album Play CTA |
 | Text / icons on accent | `OnAccent` | `#000000` | Primary buttons (`Play`, `Get Started`, `Sign in`, `Save`, Album Play), active pills, premium avatar initial |
 | Primary foreground text | `Foreground` | `#FFFFFF` | Titles, labels, active icons |
@@ -38,15 +38,9 @@ All screens consume centralized color tokens from [`MuifyColors`](../app/src/mai
 | Discover tag chips | — | White `9%` | `"Discover Something New"` wrapped pills on Search |
 | Hairlines / dividers | — | White `8–14%` | List dividers, docked bar top hairlines, subtle borders |
 
-### Scroll-linked ambient top wash with smooth tab transition (`Modifier.muifyTopWashBackground`)
-Defined in `MainActivity.kt`:
-- Draws solid `#000000` first, then (scaled by animated `topWashAlpha`, `360 ms` tween when switching between wash-enabled and dark-only tabs) translates the magenta-plum top wash upward by `-lastWashScrollPx`:
-  - Vertical gradient (`0..72%` viewport height): `#3A0E26 (86%) → #210819 (58%) → #0D040D (26%) → #0D040D (8%) → Transparent`.
-  - Overlaid top-left radial glow (`center = 18% width, 0`): `#47122D (36%) → #210819 (18%) → Transparent`.
-- **Where it appears**:
-  - **Home (`selectedTab == 0`)** and **Search (`selectedTab == 1`)**: driven by `homeListState` and `searchListState`, scrolling smoothly up into pure `#000000` OLED black as you scroll down.
-  - **Album Detail (`AlbumDetailPage`)**: shell wash fades out; `AlbumDetailPage` draws its own tighter scroll-linked wash (`52%` height, `1.35×` scroll fade) into `#000000`.
-  - **Library (`selectedTab == 2`)**, **Jamming (`selectedTab == 3`)**, and **Downloads**: **No top wash** — pure `#000000` dark background (fades smoothly in/out over `360 ms` when switching tabs).
+### Moving app canvas
+
+Open the profile drawer and select **Theme** to choose **Black & Purple** (the default) or **Ash & Plum**. Black & Purple pairs pure black with a deep purple glow. Ash & Plum pairs a moving charcoal gradient with a softer plum glow. The choice applies immediately and is saved on the device. The **Moving** switch controls the 7.6-second glow loop and scroll motion for either theme. It defaults to on and is saved independently of the palette. Black & Purple keeps a faint purple tint at the top of the canvas in both modes.
 
 ---
 
@@ -132,7 +126,7 @@ Order of items (unique keys required):
 8. `recommended-title` + `HomeTrackRow`s — Up to 20 tracks with instant optimistic favourite toggle (works for both library and `videoId`-only tracks).
 
 ### Album detail page (`AlbumDetailPage`)
-- Scrollable `LazyColumn` with its own scroll-linked magenta-plum top wash fading cleanly to `#000000`.
+- Scrollable `LazyColumn` over the shared moving canvas.
 - Top bar: circular `38.dp` dark back button (left), centered `224.dp` rounded (`10.dp`) album cover, circular `38.dp` overflow button (right).
 - Album title (`26.sp` Bold), `22.dp` circular artist thumbnail + artist name (`14.sp` SemiBold), `"Album · N songs"` metadata (`13.sp` `#CECECE`).
 - Action row: mini album art preview (`28×36.dp`), Save, Download, Share on left; `#FF2E93` Shuffle icon + `52.dp` `#FF2E93` circular Play button (black `30.dp` Play icon) on right.
@@ -142,7 +136,7 @@ Order of items (unique keys required):
 
 ## 6. Search (`BrowseScreens.kt`)
 
-Padding horizontal `16.dp`, top `8.dp`, bottom `LocalShellClearance.current`. Shares `searchListState` with `MainActivity` to drive the scroll-to-black top wash.
+Padding horizontal `16.dp`, top `8.dp`, bottom `LocalShellClearance.current`. Uses the shared moving canvas.
 
 Two modes via `atTop = focused || query.isNotBlank() || category != "All"`:
 - **Animated search-bar transition on tap**:
@@ -160,7 +154,7 @@ Two modes via `atTop = focused || query.isNotBlank() || category != "All"`:
 
 ## 7. Library (`LibraryScreen.kt`)
 
-Pure `#000000` dark background (no top wash), populated from backend library data.
+Uses the shared moving canvas and displays backend library data.
 - The **Your Library** header contains the profile avatar, Search, and a `+` action to create a playlist.
 - **Playlists**, **Albums**, and **Artists** filter chips narrow the list; an active filter or opened collection has a close control.
 - The default list includes **Liked Songs**, playlists, albums, and artists. Liked Songs uses a plum-to-pink gradient heart tile; playlist rows show artwork or a placeholder and song count.
@@ -170,8 +164,8 @@ Pure `#000000` dark background (no top wash), populated from backend library dat
 
 ## 8. Jamming & Downloads (`MainActivity.kt`, `BrowseScreens.kt`)
 
-- **Jamming (`JammingComingSoonScreen`, tab 3)**: Pure `#000000` dark background with `Header`, centered accent-tinted `ic_jamming` badge, `"Jamming"` title, and `"Coming soon"` placeholder card.
-- **Downloads (`DownloadsScreen`, via Library → Downloads)**: Pure `#000000` dark background, `"Downloads"` (`32.sp` Bold), filter pills (`All`, `Queued`, `Downloading`, `Failed`, `On device`), and download rows with `#FF2E93` progress bar.
+- **Jamming (`JammingComingSoonScreen`, tab 3)**: Uses the shared canvas and shows `Header`, centered accent-tinted `ic_jamming` badge, `"Jamming"` title, and `"Coming soon"` placeholder card.
+- **Downloads (`DownloadsScreen`, via Library → Downloads)**: Shared moving canvas, `"Downloads"` (`32.sp` Bold), filter pills (`All`, `Queued`, `Downloading`, `Failed`, `On device`), and download rows with `#FF2E93` progress bar.
 
 ---
 
@@ -234,7 +228,7 @@ Pure `#000000` dark background (no top wash), populated from backend library dat
 - On `SwipedPlayerBar`, keep `.onSizeChanged` **before** `.statusBarsPadding()` so `PlayerBottomCard` never overlaps the compact top bar.
 - Keep `Home` free of a top loading bar and offline connection banner (`filesDir/home.json` cache).
 - `Recently Played` on Home must come from `GET /api/history`, never `ServerHome.recent`.
-- Keep Library, Jamming, and Downloads pure `#000000` dark (no top wash) with smooth `360 ms` wash alpha fade across tab switches.
+- Keep the idle drift continuous. Add scroll motion from consumed vertical movement without consuming the gesture.
 - Keep `HomeContent`, `HomeState`, and `SearchScreen` new parameters at the **end with defaults** so `HomeScrollTest` and `MusicSearchTest` positional calls keep compiling.
 - Never feed `sampleHomeData` into Library.
 
@@ -245,7 +239,7 @@ Pure `#000000` dark background (no top wash), populated from backend library dat
 | UI area | File |
 |---------|------|
 | Centralized color palette tokens | `ui/theme/MuifyColors.kt` |
-| Window, `muifyTopWashBackground`, `muifyGlass`, `Header`, `BottomNavigation`, `JammingComingSoonScreen`, `MuifyLogo`, player morph shell | `MainActivity.kt` |
+| Window, `ambientCanvasBackground`, `muifyGlass`, `Header`, `BottomNavigation`, `JammingComingSoonScreen`, `MuifyLogo`, player morph shell | `MainActivity.kt` |
 | Home (`HomeHeroCarousel`, `CategoryCards`, `HomeAlbums`, `HomeRecentlyPlayedGrid`), `AlbumDetailPage`, `AlbumTracksCache`, genres, recently played page | `ConnectedHomeScreen.kt` |
 | Search (`SearchField`, animated header/body transition, `SearchDiscover`, `BrowseAllTile`), downloads | `BrowseScreens.kt` |
 | Library filters, collections, playlists, and track rows | `LibraryScreen.kt` |

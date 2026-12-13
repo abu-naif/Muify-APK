@@ -4,11 +4,15 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * Reso Color Tokens — Deep Punchy Dark
- * Top: #47122D | Bottom: #000000 | Accent: #B31072
+ * Top glow: #47122D | Canvas: #000000 | Accent: #B31072
  */
 object MuifyColors {
     // 1. Core Bottom Canvas & Docked Chrome (Deep Punchy OLED Dark)
     val BaseCanvas = Color(0xFF000000)
+    val CanvasAshTop = Color(0xFF161617)
+    val CanvasAshMid = Color(0xFF242426)
+    val CanvasAshBottom = Color(0xFF1C1C1E)
+    val CanvasSoftPlum = Color(0xFF683C55)
     val BottomNavBar = Color(0xFF0B0810)
     val MiniPlayerSurface = Color(0xFF140F1A)
     val CardSurface = Color(0xFF120E18)
@@ -54,4 +58,14 @@ object MuifyColors {
     val TopWashLow = TopWashGradientStops[2]
     val WelcomeRadialStart = TopColor
     val WelcomeRadialMid = TopWashGradientStops[1]
+}
+
+internal enum class CanvasTheme(val preferenceValue: String, val label: String) {
+    BLACK_PURPLE("black_purple", "Black & Purple"),
+    ASH_PLUM("ash_plum", "Ash & Plum");
+
+    companion object {
+        fun fromPreference(value: String?): CanvasTheme =
+            entries.firstOrNull { it.preferenceValue == value } ?: BLACK_PURPLE
+    }
 }
